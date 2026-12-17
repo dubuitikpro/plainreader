@@ -922,6 +922,23 @@
     border: 1px solid var(--border);
 }
 
+/* Modal z-index stacking & Toast visibility above Player (1200) and Driving Overlay (2500) */
+#audioToolsModal,
+#aiCompanionModal,
+#importAudioModal,
+#quoteCardModal {
+    z-index: 2200;
+}
+
+.toast {
+    z-index: 3000;
+}
+
+.history-source-badge.source-custom {
+    background: rgba(108, 92, 231, 0.9);
+    color: #fff;
+}
+
 /* ==========================================================================
    Responsive Safeguards (iPhone 14 Pro Max / Mobile Safari)
    ========================================================================== */
@@ -969,5 +986,23 @@
     .enhance-input,
     .stats-goal-input {
         font-size: 16px;
+    }
+}
+
+@media (max-width: 580px) {
+    .player-top-bar {
+        flex-wrap: wrap;
+        row-gap: 6px;
+    }
+    .player-top-actions {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 4px;
+    }
+    #btnPlayerNote span {
+        display: none;
+    }
+    .player-header-btn {
+        padding: 5px 7px;
     }
 }

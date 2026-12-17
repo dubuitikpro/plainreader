@@ -4270,6 +4270,7 @@
 
         displayList.forEach(item => {
             const isYt = item.type === 'youtube' || (item.identifier && item.identifier.startsWith('yt_'));
+            const isCustom = item.type === 'custom';
             const pct = Math.min(100, Math.max(0, item.percent || 0));
             const curStr = formatTime(item.currentTime || 0);
             const durStr = item.duration ? formatTime(item.duration) : '--:--';
@@ -4302,8 +4303,8 @@
                                 </svg>
                             </div>
                         </div>
-                        <span class="history-source-badge ${isYt ? 'source-yt' : 'source-ia'}">
-                            ${isYt ? 'YouTube' : 'Web Archive'}
+                        <span class="history-source-badge ${isYt ? 'source-yt' : (isCustom ? 'source-custom' : 'source-ia')}">
+                            ${isYt ? 'YouTube' : (isCustom ? 'Audio cá nhân' : 'Web Archive')}
                         </span>
                     </div>
                     <div class="history-card-details">

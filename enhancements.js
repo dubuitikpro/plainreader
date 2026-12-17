@@ -136,6 +136,14 @@
         });
 
         headerNav.insertBefore(btn, themeBtn);
+
+        const syncOledClass = () => {
+            btn.classList.toggle('active', document.documentElement.getAttribute('data-theme') === 'oled');
+        };
+        new MutationObserver(syncOledClass).observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['data-theme']
+        });
     }
 
     // =========================================================================
@@ -493,7 +501,22 @@
         toast(`🎶 Đang trộn tiếng nền: ${names[type] || type}`);
     }
 
-    function toggleVoiceBoost() {
+    async function probeAudioCorsSupport(url) {
+        if (!url || url.startsWith('blob:') || url.startsWith('data:') || url.startsWith(window.location.origin)) {
+            return true;
+        }
+        try {
+            const r = await fetch(url, { method: 'HEAD', mode: 'cors' });
+            if (r.ok || r.type === 'cors') return true;
+        } catch (e) {}
+        try {
+            const r2 = await fetch(url, { method: 'GET', mode: 'cors', headers: { Range: 'bytes=0-0' } });
+            if (r2.ok || r2.status === 206 || r2.type === 'cors') return true;
+        } catch (e) {}
+        return false;
+    }
+
+    async function toggleVoiceBoost() {
         const b = bridge();
         const el = b ? b.audioElement : null;
         if (!el) return;
@@ -524,13 +547,27 @@
                 toast('Trình duyệt không hỗ trợ Voice Boost');
                 return;
             }
+            if (!voiceSourceNode && el.src && /^https?:/i.test(el.src)) {
+                const corsOk = await probeAudioCorsSupport(el.src);
+                if (!corsOk) {
+                    toast('⚠️ Máy chủ audio hiện tại không mở CORS nên trình duyệt không cho lọc Voice Boost');
+                    return;
+                }
+                if (el.crossOrigin !== 'anonymous') {
+                    const savedTime = el.currentTime || 0;
+                    const wasPlaying = !el.paused;
+                    const savedSrc = el.src;
+                    el.crossOrigin = 'anonymous';
+                    el.src = savedSrc;
+                    try { el.currentTime = savedTime; } catch (e) {}
+                    if (wasPlaying) el.play().catch(() => {});
+                }
+            }
+
             if (!voiceCtx) voiceCtx = new AudioCtx();
-            if (voiceCtx.state === 'suspended') voiceCtx.resume();
+            if (voiceCtx.state === 'suspended') await voiceCtx.resume();
 
             if (!voiceSourceNode) {
-                if (!el.crossOrigin) {
-                    el.crossOrigin = 'anonymous';
-                }
                 voiceSourceNode = voiceCtx.createMediaElementSource(el);
                 voiceHighpass = voiceCtx.createBiquadFilter();
                 voiceHighpass.type = 'highpass';
@@ -983,10 +1020,35 @@
             });
         });
 
-        // 2. Timestamped audio bookmarks
+        // 2. Timestamped audio bookmarks (supports flat real schema + nested timestamps)
         if (Array.isArray(bookmarks)) {
             bookmarks.forEach((bm, idx) => {
                 if (!bm || typeof bm !== 'object') return;
+                if (typeof bm.time === 'number' && bm.identifier) {
+                    const prog = progressMap[bm.identifier] || {};
+                    const tStr = bm.timeFormatted || fmtTime(bm.time);
+                    const text = (bm.label || bm.trackTitle || `Đánh dấu tại ${tStr}`).trim();
+                    entries.push({
+                        id: bm.id || `ts_${bm.identifier}_${idx}`,
+                        bookId: bm.identifier,
+                        kind: 'timestamp',
+                        kindLabel: `Mốc ${tStr}`,
+                        bookTitle: bm.bookTitle || bm.title || prog.title || bm.identifier,
+                        author: bm.author || prog.author || '',
+                        text,
+                        updatedAt: bm.createdAt || bm.bookmarkedAt || idx,
+                        sourceItem: {
+                            ...prog,
+                            identifier: bm.identifier,
+                            type: bm.type || prog.type || (bm.videoId ? 'youtube' : 'archive'),
+                            videoId: bm.videoId || prog.videoId || '',
+                            title: bm.bookTitle || bm.title || prog.title || bm.identifier,
+                            cover: bm.cover || prog.cover || '',
+                            trackIndex: typeof bm.trackIndex === 'number' ? bm.trackIndex : (prog.trackIndex || 0),
+                            currentTime: bm.time
+                        }
+                    });
+                }
                 if (Array.isArray(bm.timestamps)) {
                     bm.timestamps.forEach((ts, tIdx) => {
                         if (!ts || !ts.label) return;
@@ -1097,17 +1159,34 @@
         ctx.font = 'bold 120px Georgia, serif';
         ctx.fillText('“', 96, 195);
 
-        // Wrap quote text
+        // Wrap quote text (safely break super-long tokens so PNG never overflows)
         ctx.fillStyle = '#f8fafc';
         ctx.font = '500 42px Inter, Segoe UI, sans-serif';
         const maxWidth = W - 200;
-        const words = entry.text.replace(/\s+/g, ' ').trim().split(' ');
+        const rawWords = entry.text.replace(/\s+/g, ' ').trim().split(' ');
+        const words = [];
+        rawWords.forEach((w) => {
+            if (ctx.measureText(w).width <= maxWidth) {
+                words.push(w);
+            } else {
+                let chunk = '';
+                for (const ch of w) {
+                    if (ctx.measureText(chunk + ch).width > maxWidth) {
+                        if (chunk) words.push(chunk);
+                        chunk = ch;
+                    } else {
+                        chunk += ch;
+                    }
+                }
+                if (chunk) words.push(chunk);
+            }
+        });
         const lines = [];
         let line = '';
         for (const w of words) {
             const test = line ? `${line} ${w}` : w;
             if (ctx.measureText(test).width > maxWidth) {
-                lines.push(line);
+                if (line) lines.push(line);
                 line = w;
                 if (lines.length >= 10) break;
             } else {
@@ -1178,12 +1257,16 @@
         toast('⬇️ Đã xuất toàn bộ ghi chú ra file Markdown (.md)');
     }
 
-    function renderNotesHub() {
-        const container = document.getElementById('contentNotesHub');
-        if (!container) return;
-        updateNotesHubBadge();
+    function renderNotesHubGridOnly() {
+        const grid = document.getElementById('notesHubGrid');
+        if (!grid) return;
 
         const all = collectAllNotes();
+        const subEl = document.getElementById('notesHubSubCount');
+        if (subEl) subEl.textContent = all.length;
+        const allPill = document.getElementById('nhfAllPill');
+        if (allPill) allPill.textContent = `Tất cả (${all.length})`;
+
         const q = notesHubSearch.toLowerCase().trim();
         const filtered = all.filter((e) => {
             if (notesHubFilter !== 'all' && e.kind !== notesHubFilter) return false;
@@ -1191,45 +1274,7 @@
             return true;
         });
 
-        container.innerHTML = `
-            <div class="notes-hub-header">
-                <div class="notes-hub-top-row">
-                    <div>
-                        <h2>📝 Kho Ghi Chú & Second Brain</h2>
-                        <div style="font-size:0.84rem;color:var(--text-secondary);">Tổng hợp mọi ghi chú sách nói, mốc thời gian & highlight EPUB/PDF (${all.length} mục)</div>
-                    </div>
-                    <button type="button" id="btnExportNotesMd" class="btn-import-audio-trigger">⬇️ Xuất Markdown (.md)</button>
-                </div>
-                <div class="notes-hub-controls">
-                    <input type="search" id="notesHubSearchInput" class="notes-hub-search" value="${esc(notesHubSearch)}" placeholder="Tìm trong ghi chú, tên sách, trích dẫn...">
-                    <div class="notes-hub-filter-pills">
-                        <button type="button" class="history-pill-btn ${notesHubFilter === 'all' ? 'active' : ''}" data-nhf="all">Tất cả (${all.length})</button>
-                        <button type="button" class="history-pill-btn ${notesHubFilter === 'note' ? 'active' : ''}" data-nhf="note">Ghi chú</button>
-                        <button type="button" class="history-pill-btn ${notesHubFilter === 'timestamp' ? 'active' : ''}" data-nhf="timestamp">Mốc giờ</button>
-                        <button type="button" class="history-pill-btn ${notesHubFilter === 'highlight' ? 'active' : ''}" data-nhf="highlight">Highlight</button>
-                    </div>
-                </div>
-            </div>
-            <div class="notes-hub-grid" id="notesHubGrid"></div>
-        `;
-
-        document.getElementById('btnExportNotesMd')?.addEventListener('click', exportNotesAsMarkdown);
-        document.getElementById('notesHubSearchInput')?.addEventListener('input', (e) => {
-            notesHubSearch = e.target.value;
-            renderNotesHub();
-            const inp = document.getElementById('notesHubSearchInput');
-            if (inp) { inp.focus(); inp.setSelectionRange(notesHubSearch.length, notesHubSearch.length); }
-        });
-        container.querySelectorAll('[data-nhf]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                notesHubFilter = btn.dataset.nhf;
-                renderNotesHub();
-            });
-        });
-
-        const grid = document.getElementById('notesHubGrid');
-        if (!grid) return;
-
+        grid.innerHTML = '';
         if (filtered.length === 0) {
             grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;display:flex;padding:40px 20px;"><h3>Không có ghi chú phù hợp</h3><p>Hãy bấm nút Ghi chú khi nghe sách hoặc tô sáng đoạn văn trong trang Đọc sách.</p></div>';
             return;
@@ -1260,6 +1305,52 @@
             });
             grid.appendChild(card);
         });
+    }
+
+    function renderNotesHub() {
+        const container = document.getElementById('contentNotesHub');
+        if (!container) return;
+        updateNotesHubBadge();
+
+        if (!document.getElementById('notesHubSearchInput')) {
+            const all = collectAllNotes();
+            container.innerHTML = `
+                <div class="notes-hub-header">
+                    <div class="notes-hub-top-row">
+                        <div>
+                            <h2>📝 Kho Ghi Chú & Second Brain</h2>
+                            <div style="font-size:0.84rem;color:var(--text-secondary);">Tổng hợp mọi ghi chú sách nói, mốc thời gian & highlight EPUB/PDF (<span id="notesHubSubCount">${all.length}</span> mục)</div>
+                        </div>
+                        <button type="button" id="btnExportNotesMd" class="btn-import-audio-trigger">⬇️ Xuất Markdown (.md)</button>
+                    </div>
+                    <div class="notes-hub-controls">
+                        <input type="search" id="notesHubSearchInput" class="notes-hub-search" value="${esc(notesHubSearch)}" placeholder="Tìm trong ghi chú, tên sách, trích dẫn...">
+                        <div class="notes-hub-filter-pills">
+                            <button type="button" id="nhfAllPill" class="history-pill-btn ${notesHubFilter === 'all' ? 'active' : ''}" data-nhf="all">Tất cả (${all.length})</button>
+                            <button type="button" class="history-pill-btn ${notesHubFilter === 'note' ? 'active' : ''}" data-nhf="note">Ghi chú</button>
+                            <button type="button" class="history-pill-btn ${notesHubFilter === 'timestamp' ? 'active' : ''}" data-nhf="timestamp">Mốc giờ</button>
+                            <button type="button" class="history-pill-btn ${notesHubFilter === 'highlight' ? 'active' : ''}" data-nhf="highlight">Highlight</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="notes-hub-grid" id="notesHubGrid"></div>
+            `;
+
+            document.getElementById('btnExportNotesMd')?.addEventListener('click', exportNotesAsMarkdown);
+            document.getElementById('notesHubSearchInput')?.addEventListener('input', (e) => {
+                notesHubSearch = e.target.value;
+                renderNotesHubGridOnly();
+            });
+            container.querySelectorAll('[data-nhf]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    notesHubFilter = btn.dataset.nhf;
+                    container.querySelectorAll('[data-nhf]').forEach(b => b.classList.toggle('active', b.dataset.nhf === notesHubFilter));
+                    renderNotesHubGridOnly();
+                });
+            });
+        }
+
+        renderNotesHubGridOnly();
     }
 
     function bindVoiceNoteButtons() {
@@ -1360,15 +1451,36 @@
         document.getElementById('btnAiKeyTakeaways')?.addEventListener('click', () => {
             runAiCompanion('Tóm tắt 5 ý chính / bài học đắt giá nhất từ cuốn sách này.');
         });
+        const aiInput = document.getElementById('aiCompanionInput');
         document.getElementById('btnAiCompanionAsk')?.addEventListener('click', () => {
-            const inp = document.getElementById('aiCompanionInput');
-            if (inp && inp.value.trim()) runAiCompanion(inp.value.trim());
+            if (aiInput && aiInput.value.trim()) runAiCompanion(aiInput.value.trim());
+        });
+        aiInput?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && aiInput.value.trim()) {
+                e.preventDefault();
+                runAiCompanion(aiInput.value.trim());
+            }
         });
 
         // Quote Card modal close
         const qModal = document.getElementById('quoteCardModal');
         document.getElementById('btnCloseQuoteCard')?.addEventListener('click', () => { if (qModal) qModal.style.display = 'none'; });
         qModal?.addEventListener('click', (e) => { if (e.target === qModal) qModal.style.display = 'none'; });
+
+        // Close enhancement modals / overlay cleanly with Escape
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape') return;
+            const driving = document.getElementById('drivingModeOverlay');
+            if (driving && driving.style.display !== 'none') {
+                driving.style.display = 'none';
+                releaseScreenWakeLock();
+                return;
+            }
+            ['quoteCardModal', 'aiCompanionModal', 'audioToolsModal', 'importAudioModal'].forEach((id) => {
+                const m = document.getElementById(id);
+                if (m && m.style.display !== 'none') m.style.display = 'none';
+            });
+        });
     }
 
     // =========================================================================

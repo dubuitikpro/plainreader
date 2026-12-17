@@ -99,6 +99,10 @@
 
     initTheme();
 
+    if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
     window.addEventListener('storage', (e) => {
         if (e.key === 'plainreader-theme' && e.newValue) {
             applyTheme(e.newValue);
