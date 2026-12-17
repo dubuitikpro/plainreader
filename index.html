@@ -20,8 +20,8 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <link rel="stylesheet" href="catalog.css?v=23.0">
-    <link rel="stylesheet" href="enhancements.css?v=23.0">
+    <link rel="stylesheet" href="catalog.css?v=24.0">
+    <link rel="stylesheet" href="enhancements.css?v=24.0">
     <script>
         (function() {
             try {
@@ -63,7 +63,7 @@
                     </svg>
                     <span>Đọc sách</span>
                 </a>
-                <button type="button" id="btnOpenSyncModal" class="nav-sync-btn" title="Đồng bộ tự động GitHub (Máy tính ⇄ Điện thoại)">
+                <button type="button" id="btnOpenSyncModal" class="nav-sync-btn" title="Đồng bộ đám mây Cloudflare (Máy tính ⇄ Điện thoại)">
                     <svg class="sync-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
                         <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/>
                     </svg>
@@ -441,7 +441,7 @@
                             <circle cx="12" cy="12" r="10"/>
                             <polyline points="12 6 12 12 16 14"/>
                         </svg>
-                        <span>Tự Động Đồng Bộ GitHub</span>
+                        <span>Tự Động Đồng Bộ Cloudflare</span>
                     </div>
                     <h2 class="history-page-title">Tiến Trình & Sách Đã Bookmark</h2>
                     <p class="history-page-subtitle">
@@ -1208,12 +1208,12 @@
                 <div class="sync-modal-header">
                     <div class="sync-modal-title">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="24" height="24">
-                            <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/>
+                            <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>
                         </svg>
-                        <h2>Tự Động Đồng Bộ GitHub</h2>
+                        <h2>Đồng Bộ Đám Mây Cloudflare (Workers + KV)</h2>
                     </div>
                     <p class="sync-desc">
-                        Dữ liệu cá nhân (sách muốn đọc, lịch sử tìm kiếm, vị trí nghe dở) được mã hóa và tự động lưu trực tiếp vào kho GitHub của bạn. Mọi thiết bị (Máy tính, iPhone, Android) đều tự động nhận diện và cập nhật theo thời gian thực mà không cần nhập bất kỳ thông tin nào.
+                        Dữ liệu cá nhân (tiến trình nghe, ghi chú, highlight, thống kê) được lưu riêng tư trên kho Cloudflare KV của bạn. Chỉ cần nhập đúng <strong>Mã PIN Đồng Bộ</strong> 1 lần trên Máy tính và iPhone để tự động đồng bộ 2 chiều cực nhanh, không bao giờ hết hạn token.
                     </p>
                 </div>
 
@@ -1221,14 +1221,24 @@
                 <div class="sync-status-card" id="syncStatusCard">
                     <div class="sync-status-header">
                         <span class="sync-indicator" id="syncIndicator"></span>
-                        <strong id="syncStatusText">Đang tự động đồng bộ với GitHub (Hoạt động)</strong>
+                        <strong id="syncStatusText">Đang tự động đồng bộ Cloudflare KV (Hoạt động)</strong>
                     </div>
                     <div class="sync-status-meta">
                         Lần đồng bộ cuối: <span id="syncLastTime">Đang kiểm tra...</span>
                     </div>
 
-                    <!-- Alert message container (e.g. if token permissions need attention) -->
+                    <!-- Alert message container -->
                     <div id="syncStatusSubMsg" class="sync-sub-msg" style="display: none;"></div>
+
+                    <!-- PIN Configuration Row -->
+                    <div class="sync-pin-box">
+                        <label class="sync-field-label" for="syncPinInput">Mã PIN Đồng Bộ Bí Mật:</label>
+                        <div class="sync-pin-row">
+                            <input type="password" id="syncPinInput" class="enhance-input" placeholder="Nhập mã PIN đồng bộ (VD: PR-XXXX-XXXX)" autocomplete="off">
+                            <button type="button" id="btnToggleSyncPin" class="btn-toggle-eye" title="Hiện/Ẩn PIN">👁️</button>
+                            <button type="button" id="btnSaveSyncPin" class="sync-action-btn primary">💾 Lưu PIN &amp; Đồng bộ</button>
+                        </div>
+                    </div>
 
                     <div class="sync-actions-row">
                         <button id="btnSyncNow" class="sync-action-btn primary" title="Tải & đẩy dữ liệu ngay">
@@ -1240,19 +1250,19 @@
                     </div>
                 </div>
 
-                <!-- GitHub Target Info -->
+                <!-- Cloudflare Target Info -->
                 <div class="sync-info-box">
                     <div class="sync-info-item">
-                        <span class="sync-info-label">Kho lưu trữ:</span>
-                        <code class="sync-info-value">dubuitikpro/plainreader</code>
+                        <span class="sync-info-label">Máy chủ API:</span>
+                        <code class="sync-info-value">plainreader-sync.dinoleeht2m.workers.dev</code>
                     </div>
                     <div class="sync-info-item">
-                        <span class="sync-info-label">Tập tin dữ liệu:</span>
-                        <code class="sync-info-value">user-data.json</code>
+                        <span class="sync-info-label">Kho lưu trữ:</span>
+                        <code class="sync-info-value">Cloudflare KV (plainreader-data)</code>
                     </div>
                     <div class="sync-info-item">
                         <span class="sync-info-label">Chế độ đồng bộ:</span>
-                        <span class="sync-info-tag">Tự động 2 chiều (Zero-Config)</span>
+                        <span class="sync-info-tag">Tự động 2 chiều (PIN bảo mật)</span>
                     </div>
                 </div>
 
@@ -1377,8 +1387,8 @@
 
     <!-- YouTube IFrame API -->
     <script src="https://www.youtube.com/iframe_api"></script>
-    <script src="sync.js?v=23.0"></script>
-    <script src="catalog.js?v=23.0"></script>
-    <script src="enhancements.js?v=23.0"></script>
+    <script src="sync.js?v=24.0"></script>
+    <script src="catalog.js?v=24.0"></script>
+    <script src="enhancements.js?v=24.0"></script>
 </body>
 </html>

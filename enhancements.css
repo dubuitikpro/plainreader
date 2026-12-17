@@ -1006,3 +1006,31 @@
         padding: 5px 7px;
     }
 }
+
+/* Cloudflare Sync PIN UI & Status Dot */
+.sync-pin-box {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.12);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.sync-pin-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.sync-pin-row .enhance-input {
+    flex: 1 1 180px;
+    min-width: 0;
+}
+
+.sync-status-dot.needs-pin,
+.sync-indicator.needs-pin {
+    background: #f59e0b;
+    box-shadow: 0 0 8px rgba(245, 158, 11, 0.65);
+}
