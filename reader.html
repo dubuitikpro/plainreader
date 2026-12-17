@@ -19,7 +19,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <link rel="stylesheet" href="style.css?v=24.0">
+    <link rel="stylesheet" href="style.css?v=25.0">
     <script>
         (function() {
             try {
@@ -149,6 +149,8 @@
                 <input type="file" id="fileInput" accept=".epub,.pdf" hidden>
             </div>
 
+            <section id="savedBooksShelf" class="saved-books-shelf" style="display:none;"></section>
+
             <div class="features-grid">
                 <div class="feature-card">
                     <div class="feature-icon">📖</div>
@@ -200,22 +202,33 @@
         </div>
         <div class="tts-bar" id="ttsBar">
             <div class="tts-bar-left">
-                <button type="button" id="btnTtsToggle" class="tts-btn primary" title="Nghe đọc tự động (Text-to-Speech)">
-                    🔊 Đọc thành tiếng
+                <button type="button" id="btnTtsToggle" class="tts-btn primary" title="Nghe đọc AI tự động (Edge / Google Neural TTS)">
+                    🎧 Nghe AI
                 </button>
                 <button type="button" id="btnTtsStop" class="tts-btn" title="Dừng đọc" style="display:none;">
                     ⏹ Dừng
                 </button>
+                <span id="ttsEngineStatus" class="tts-status-pill">AI TTS</span>
                 <select id="ttsSpeedSelect" class="tts-select" title="Tốc độ đọc TTS">
                     <option value="0.85">0.85x</option>
                     <option value="1" selected>1.0x</option>
+                    <option value="1.15">1.15x</option>
                     <option value="1.25">1.25x</option>
                     <option value="1.5">1.5x</option>
                     <option value="1.8">1.8x</option>
                 </select>
-                <select id="ttsVoiceSelect" class="tts-select" title="Giọng đọc"></select>
+                <select id="ttsVoiceSelect" class="tts-select" title="Giọng đọc AI / Trình duyệt">
+                    <option value="vi-VN-HoaiMyNeural" selected>🎙️ Hoài Mỹ (AI Việt)</option>
+                    <option value="vi-VN-NamMinhNeural">🎙️ Nam Minh (AI Việt)</option>
+                    <option value="google-vi">🎙️ Google Tiếng Việt</option>
+                    <option value="en-US-AndrewMultilingualNeural">🎙️ Andrew (English AI)</option>
+                    <option value="browser">📱 Giọng máy (Safari/OS)</option>
+                </select>
             </div>
             <div class="tts-bar-right">
+                <button type="button" id="btnToggleViewMode" class="tts-btn" title="Chuyển chế độ hiển thị Từng chương (nhẹ cho iPhone) hoặc Toàn bộ">
+                    📖 Từng chương
+                </button>
                 <button type="button" id="btnHighlightSelection" class="tts-btn" title="Lưu đoạn văn vừa bôi đen vào Kho Ghi Chú">
                     ✨ Lưu Highlight
                 </button>
@@ -225,9 +238,11 @@
             </div>
         </div>
         <div id="readerHighlightsDrawer" class="reader-highlights-drawer" style="display:none;"></div>
+        <div id="chapterNavTop" class="chapter-nav-bar" style="display:none;"></div>
         <article id="readerContent" class="reader-content">
             <!-- Text content will be inserted here -->
         </article>
+        <div id="chapterNavBottom" class="chapter-nav-bar chapter-nav-bottom" style="display:none;"></div>
         <button id="scrollTopBtn" class="scroll-top-btn" title="Lên đầu trang" style="display:none;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="20" height="20">
                 <polyline points="18 15 12 9 6 15"/>
@@ -243,7 +258,7 @@
     <!-- Libraries -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="sync.js?v=24.0"></script>
-    <script src="app.js?v=24.0"></script>
+    <script src="sync.js?v=25.0"></script>
+    <script src="app.js?v=25.0"></script>
 </body>
 </html>

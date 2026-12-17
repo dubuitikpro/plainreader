@@ -1,0 +1,7 @@
+# Local build/tool artifacts & secrets
+tools/epub2audio/output/
+tools/epub2audio/r2_config.json
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
