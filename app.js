@@ -78,6 +78,8 @@
     let ttsRunId = 0;
     let ttsAbortCtrl = null;
     let iosAudioUnlocked = false;
+    let lastSpokenChapterKey = '';
+    let lastSpokenParaIndex = -1;
 
     // =========================================
     // PDF.js Worker Setup
@@ -971,7 +973,21 @@
         activeChapterIndex = 0;
         currentFileMeta = null;
         fileInput.value = '';
+        async function tryAutoOpenBookFromUrl() {
         renderSavedBooksShelf();
+        try {
+            const params = new URLSearchParams(window.location.search || '');
+            const targetId = params.get('book');
+            if (!targetId) return;
+            const books = await loadBooksFromShelf();
+            const match = books.find((b) => b && b.id === targetId);
+            if (match) {
+                await openSavedBook(match);
+            }
+        } catch (e) {}
+    }
+
+    tryAutoOpenBookFromUrl();
     }
 
     // =========================================
@@ -1273,7 +1289,21 @@
             btnDel.textContent = '🗑';
             btnDel.addEventListener('click', async () => {
                 await deleteBookFromShelf(book.id);
-                renderSavedBooksShelf();
+                async function tryAutoOpenBookFromUrl() {
+        renderSavedBooksShelf();
+        try {
+            const params = new URLSearchParams(window.location.search || '');
+            const targetId = params.get('book');
+            if (!targetId) return;
+            const books = await loadBooksFromShelf();
+            const match = books.find((b) => b && b.id === targetId);
+            if (match) {
+                await openSavedBook(match);
+            }
+        } catch (e) {}
+    }
+
+    tryAutoOpenBookFromUrl();
             });
 
             actions.appendChild(btnOpen);
@@ -1731,6 +1761,8 @@
         const paraIdxNum = parseInt(p.dataset.paraIdx || '0', 10) || 0;
         p.classList.add('tts-loading');
         p.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        lastSpokenChapterKey = `${currentFileMeta?.id || ''}|${viewMode}|${activeChapterIndex}`;
+        lastSpokenParaIndex = ttsIndex;
         persistCurrentReadingProgress(true, paraIdxNum);
         updateMediaSession(p);
 
@@ -1775,6 +1807,37 @@
 
     initTtsPrefs();
 
+    if (ttsEngineStatus) {
+        ttsEngineStatus.style.cursor = 'pointer';
+        ttsEngineStatus.title = 'Nhấn để nhập hoặc đổi Sync PIN bật giọng đọc AI';
+        const initialPin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+        setTtsStatus(initialPin ? 'AI TTS' : 'Nhập PIN AI');
+        ttsEngineStatus.addEventListener('click', async () => {
+            const currentPin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+            const entered = window.prompt(
+                'Nhập Sync PIN PlainReader để kích hoạt giọng đọc AI & đồng bộ Cloudflare:',
+                currentPin
+            );
+            if (entered === null) return;
+            const clean = entered.trim();
+            if (window.PlainSync && typeof window.PlainSync.setPin === 'function') {
+                window.PlainSync.setPin(clean);
+                if (clean && typeof window.PlainSync.pullFromCloud === 'function') {
+                    await window.PlainSync.pullFromCloud(false);
+                }
+            } else {
+                try {
+                    if (clean) localStorage.setItem(STORAGE_SYNC_PIN, clean);
+                    else localStorage.removeItem(STORAGE_SYNC_PIN);
+                } catch (e) {}
+            }
+            setTtsStatus(clean ? 'AI TTS' : 'Nhập PIN AI');
+            if (clean && ttsActive) {
+                speakCurrentParagraph();
+            }
+        });
+    }
+
     if (btnTtsToggle) {
         btnTtsToggle.addEventListener('click', () => {
             if (ttsActive) {
@@ -1784,8 +1847,13 @@
             if (ttsParagraphs.length === 0) return;
             unlockIosAudio();
             ttsActive = true;
-            const firstVisible = ttsParagraphs.findIndex((p) => p.getBoundingClientRect().bottom > 80);
-            ttsIndex = firstVisible >= 0 ? firstVisible : 0;
+            const curKey = `${currentFileMeta?.id || ''}|${viewMode}|${activeChapterIndex}`;
+            if (lastSpokenChapterKey === curKey && lastSpokenParaIndex >= 0 && lastSpokenParaIndex < ttsParagraphs.length) {
+                ttsIndex = lastSpokenParaIndex;
+            } else {
+                const firstVisible = ttsParagraphs.findIndex((p) => p.getBoundingClientRect().bottom > 80);
+                ttsIndex = firstVisible >= 0 ? firstVisible : 0;
+            }
             btnTtsToggle.textContent = '⏸ Tạm dừng';
             if (btnTtsStop) btnTtsStop.style.display = 'inline-flex';
             speakCurrentParagraph();
@@ -1793,7 +1861,10 @@
     }
 
     if (btnTtsStop) {
-        btnTtsStop.addEventListener('click', stopTtsPlayback);
+        btnTtsStop.addEventListener('click', () => {
+            lastSpokenParaIndex = -1;
+            stopTtsPlayback();
+        });
     }
 
     if (ttsSpeedSelect) {
@@ -1844,7 +1915,21 @@
     if (window.PlainSync && typeof window.PlainSync.init === 'function') {
         window.PlainSync.init(() => {
             renderReaderHighlightsDrawer();
-            renderSavedBooksShelf();
+            async function tryAutoOpenBookFromUrl() {
+        renderSavedBooksShelf();
+        try {
+            const params = new URLSearchParams(window.location.search || '');
+            const targetId = params.get('book');
+            if (!targetId) return;
+            const books = await loadBooksFromShelf();
+            const match = books.find((b) => b && b.id === targetId);
+            if (match) {
+                await openSavedBook(match);
+            }
+        } catch (e) {}
+    }
+
+    tryAutoOpenBookFromUrl();
         });
     }
 
@@ -1881,7 +1966,21 @@
         }
     });
 
-    renderSavedBooksShelf();
+    async function tryAutoOpenBookFromUrl() {
+        renderSavedBooksShelf();
+        try {
+            const params = new URLSearchParams(window.location.search || '');
+            const targetId = params.get('book');
+            if (!targetId) return;
+            const books = await loadBooksFromShelf();
+            const match = books.find((b) => b && b.id === targetId);
+            if (match) {
+                await openSavedBook(match);
+            }
+        } catch (e) {}
+    }
+
+    tryAutoOpenBookFromUrl();
 
     // =========================================
     // Utility

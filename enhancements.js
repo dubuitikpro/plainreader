@@ -1795,19 +1795,20 @@
         sec.style.display = 'block';
         sec.innerHTML = `
             <div class="reader-progress-home-header">
-                <h3>📖 Sách Chữ EPUB / PDF Đang Đọc (Đồng Bộ GitHub)</h3>
+                <h3>📖 Sách Chữ EPUB / PDF Đang Đọc (Đồng Bộ Cloudflare)</h3>
                 <a href="reader.html" class="flashback-btn">Mở trình đọc sách ↗</a>
             </div>
             <div class="reader-progress-list">
-                ${docs.map(([, doc]) => {
+                ${docs.map(([docKey, doc]) => {
                     const pct = Math.min(100, Math.max(0, doc.percent || 0));
                     const hlCount = Array.isArray(doc.highlights) ? doc.highlights.length : 0;
-                    return `<div class="reader-progress-card">
+                    const bookId = doc.id || docKey;
+                    return `<a href="reader.html?book=${encodeURIComponent(bookId)}" class="reader-progress-card" style="text-decoration:none;color:inherit;display:block;">
                         <div class="reader-progress-card-title">${esc(doc.title)}</div>
                         <div class="reader-progress-card-meta">${esc(doc.format || 'EPUB/PDF')} • ${pct}% • ${hlCount} highlight</div>
                         ${doc.chapterTitle ? `<div class="reader-progress-card-meta" style="color:#00cec9;">${esc(doc.chapterTitle)}</div>` : ''}
                         <div class="reader-progress-bar"><div class="reader-progress-bar-fill" style="width:${pct}%"></div></div>
-                    </div>`;
+                    </a>`;
                 }).join('')}
             </div>
         `;

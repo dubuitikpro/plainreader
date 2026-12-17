@@ -364,7 +364,10 @@ def upload_to_r2(mp3_files, book_slug: str, r2_cfg_path: Path):
 
 
 def register_in_plainreader_sync(book_title: str, uploaded_tracks, sync_url: str, sync_pin: str):
-    """Append uploaded tracks into PlainReader Worker KV customAudio without losing existing data."""
+    """Register uploaded audiobook tracks into PlainReader Worker KV schema cleanly."""
+    if not uploaded_tracks:
+        return 0
+
     req = urllib.request.Request(
         sync_url,
         headers={"X-Sync-Pin": sync_pin, "Accept": "application/json"},
@@ -373,27 +376,64 @@ def register_in_plainreader_sync(book_title: str, uploaded_tracks, sync_url: str
     with urllib.request.urlopen(req, timeout=20) as resp:
         payload = json.loads(resp.read().decode("utf-8"))
 
+    if not isinstance(payload, dict) or payload.get("empty"):
+        payload = {"version": 1}
+
     custom_audio = payload.get("customAudio")
-    if not isinstance(custom_audio, list):
-        custom_audio = []
+    if not isinstance(custom_audio, dict):
+        custom_audio = {}
 
-    added = 0
-    existing_urls = {str(item.get("url", "")) for item in custom_audio if isinstance(item, dict)}
-    for idx, track in enumerate(uploaded_tracks, start=1):
-        if track["url"] in existing_urls:
-            continue
-        custom_audio.append({
-            "id": f"r2_{slugify_filename(book_title)}_{idx}",
-            "title": f"{book_title} — {track['title']}",
-            "creator": "PlainReader AI Audio",
-            "source": "Cloudflare R2",
+    identifier = f"r2_{slugify_filename(book_title)}"
+    tracks = [
+        {
+            "index": idx,
+            "title": str(track.get("title") or f"Chương {idx + 1}"),
             "url": track["url"],
-            "addedAt": int(__import__("time").time() * 1000),
-        })
-        added += 1
+            "duration": 0,
+        }
+        for idx, track in enumerate(uploaded_tracks)
+    ]
 
+    custom_audio[identifier] = {
+        "identifier": identifier,
+        "type": "custom",
+        "title": book_title,
+        "author": "PlainReader AI Audio",
+        "cover": "icon-192.png",
+        "tracks": tracks,
+    }
     payload["customAudio"] = custom_audio
-    payload["updatedAt"] = int(__import__("time").time() * 1000)
+
+    now_ms = int(__import__("time").time() * 1000)
+
+    audio_progress = payload.get("audioProgress")
+    if not isinstance(audio_progress, dict):
+        audio_progress = {}
+    if identifier not in audio_progress:
+        audio_progress[identifier] = {
+            "identifier": identifier,
+            "type": "custom",
+            "title": book_title,
+            "author": "PlainReader AI Audio",
+            "cover": "icon-192.png",
+            "trackIndex": 0,
+            "trackTitle": tracks[0]["title"],
+            "currentTime": 0,
+            "duration": 0,
+            "percent": 0,
+            "timestamp": now_ms,
+        }
+    payload["audioProgress"] = audio_progress
+
+    audio_bookmarks = payload.get("audioBookmarks")
+    if not isinstance(audio_bookmarks, list):
+        audio_bookmarks = []
+    if identifier not in audio_bookmarks:
+        audio_bookmarks.append(identifier)
+    payload["audioBookmarks"] = audio_bookmarks
+
+    payload.pop("updatedAt", None)
+    payload["lastUpdated"] = now_ms
 
     post_req = urllib.request.Request(
         sync_url,
@@ -404,7 +444,7 @@ def register_in_plainreader_sync(book_title: str, uploaded_tracks, sync_url: str
     with urllib.request.urlopen(post_req, timeout=20) as resp:
         if resp.status >= 300:
             raise RuntimeError(f"Sync POST lỗi HTTP {resp.status}")
-    return added
+    return len(tracks)
 
 
 async def main_async(args):

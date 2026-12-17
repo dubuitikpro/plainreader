@@ -1,15 +1,15 @@
-const CACHE_NAME = 'plainreader-shell-v25';
+const CACHE_NAME = 'plainreader-shell-v26';
 const SHELL_ASSETS = [
   './',
   './index.html',
   './reader.html',
-  './catalog.css?v=25.0',
-  './enhancements.css?v=25.0',
-  './style.css?v=25.0',
-  './sync.js?v=25.0',
-  './catalog.js?v=25.0',
-  './enhancements.js?v=25.0',
-  './app.js?v=25.0',
+  './catalog.css?v=26.0',
+  './enhancements.css?v=26.0',
+  './style.css?v=26.0',
+  './sync.js?v=26.0',
+  './catalog.js?v=26.0',
+  './enhancements.js?v=26.0',
+  './app.js?v=26.0',
   './manifest.json',
   './icon-192.png',
   './icon.png',
