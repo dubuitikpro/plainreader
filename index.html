@@ -8,6 +8,11 @@
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
     <link rel="apple-touch-icon" href="icon-192.png">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#0a0a0f">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="PlainReader">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Merriweather:wght@300;400;700&display=swap" rel="stylesheet">
@@ -15,7 +20,8 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <link rel="stylesheet" href="catalog.css?v=21.0">
+    <link rel="stylesheet" href="catalog.css?v=22.0">
+    <link rel="stylesheet" href="enhancements.css?v=22.0">
     <script>
         (function() {
             try {
@@ -161,6 +167,26 @@
                         <span class="tab-badge-new">AI</span>
                     </div>
                     <span class="tab-label">Gợi ý AI</span>
+                </button>
+                <button class="tab" data-tab="notes-hub" id="tabNotesHub" role="tab" aria-selected="false" title="Kho Ghi Chú & Ôn tập hàng ngày">
+                    <div class="tab-icon-wrap">
+                        <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+                            <path d="M12 20h9"/>
+                            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                        </svg>
+                        <span class="tab-count" id="notesHubCount">0</span>
+                    </div>
+                    <span class="tab-label">Ghi chú</span>
+                </button>
+                <button class="tab" data-tab="stats" id="tabStats" role="tab" aria-selected="false" title="Thống kê nghe & Chuỗi ngày Streak">
+                    <div class="tab-icon-wrap">
+                        <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+                            <line x1="18" y1="20" x2="18" y2="10"/>
+                            <line x1="12" y1="20" x2="12" y2="4"/>
+                            <line x1="6" y1="20" x2="6" y2="14"/>
+                        </svg>
+                    </div>
+                    <span class="tab-label">Thống kê</span>
                 </button>
             </div>
         </div>
@@ -407,6 +433,7 @@
 
         <!-- Audio History / In-Progress Tab Content (Trang chính / Home) -->
         <div class="tab-content active" id="contentHistory">
+            <div id="dailyFlashbackMount"></div>
             <div class="history-page-header">
                 <div class="history-header-left">
                     <div class="history-badge">
@@ -428,15 +455,23 @@
                             📝 Có ghi chú (<span id="historyCountNotes">0</span>)
                         </button>
                     </div>
+                    <div id="historyTagFilterRow" class="history-tag-filter-row"></div>
                 </div>
-                <div class="history-header-actions" id="historyHeaderActions" style="display: none;">
-                    <button id="btnClearAllHistory" class="btn-clear-history" title="Xóa toàn bộ tiến trình nghe">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-                            <polyline points="3 6 5 6 21 6"/>
-                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                        </svg>
-                        Xóa tất cả tiến trình
-                    </button>
+                <div class="history-header-right-col">
+                    <div class="history-header-toolbar">
+                        <button type="button" id="btnOpenImportAudio" class="btn-import-audio-trigger" title="Dán link YouTube, MP3, Podcast RSS hoặc chọn file âm thanh từ máy">
+                            ➕ Thêm link / MP3
+                        </button>
+                    </div>
+                    <div class="history-header-actions" id="historyHeaderActions" style="display: none;">
+                        <button id="btnClearAllHistory" class="btn-clear-history" title="Xóa toàn bộ tiến trình nghe">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                                <polyline points="3 6 5 6 21 6"/>
+                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                            </svg>
+                            Xóa tất cả tiến trình
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -457,6 +492,9 @@
             <div class="history-cards-grid" id="historyGrid">
                 <!-- In-progress cards rendered dynamically -->
             </div>
+
+            <!-- Synced EPUB/PDF Reader Progress -->
+            <section id="readerProgressHomeSection" class="reader-progress-home" style="display:none;"></section>
         </div>
 
         <!-- Recommendations Hub Tab Content (Multi-Engine & AI) -->
@@ -582,6 +620,12 @@
                 </div>
             </div>
         </div>
+
+        <!-- Second Brain Notes Hub Tab Content -->
+        <div class="tab-content" id="contentNotesHub"></div>
+
+        <!-- Bento Stats Dashboard Tab Content -->
+        <div class="tab-content" id="contentStats"></div>
 
         <!-- Loading Spinner -->
         <div class="catalog-loading" id="catalogLoading" style="display:none;">
@@ -745,6 +789,15 @@
                 </div>
 
                 <div class="player-top-actions">
+                    <button type="button" class="player-header-btn player-ai-btn" id="btnPlayerAiCompanion" title="Trợ lý AI: Tóm tắt không spoil & hỏi đáp sách">
+                        <span>✨ AI</span>
+                    </button>
+                    <button type="button" class="player-header-btn player-tools-btn" id="btnPlayerAudioTools" title="Âm nền thư giãn, Voice Boost, Smart Resume & Hàng đợi">
+                        <span>🎛️</span>
+                    </button>
+                    <button type="button" class="player-header-btn player-driving-btn" id="btnPlayerDrivingMode" title="Chế độ Nền đen OLED / Lái xe & Đi ngủ (Nút to)">
+                        <span>🚗</span>
+                    </button>
                     <button class="player-header-btn" id="btnPlayerNote" title="Ghi chú cá nhân cho cuốn sách này">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
                             <path d="M12 20h9"/>
@@ -989,6 +1042,9 @@
                         </div>
                         <textarea class="player-notes-textarea" id="playerNotesTextarea" placeholder="Ghi lại cảm nhận, suy nghĩ, bài học hoặc nội dung đắc giá từ cuốn sách này..."></textarea>
                         <div class="player-notes-actions">
+                            <button type="button" class="btn-voice-note" id="btnVoiceNotePlayer" title="Ghi chú nhanh bằng giọng nói tiếng Việt">
+                                <span>🎙️ Nói ghi chú</span>
+                            </button>
                             <button type="button" class="btn-player-note-delete" id="btnPlayerNoteDelete" style="display:none;" title="Xóa ghi chú này">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13">
                                     <polyline points="3 6 5 6 21 6"/>
@@ -1252,6 +1308,9 @@
 
                     <div class="audio-note-meta-bar">
                         <span class="audio-note-char-count" id="audioNoteModalCharCount">0 ký tự</span>
+                        <button type="button" class="btn-voice-note" id="btnVoiceNoteModal" title="Ghi chú nhanh bằng giọng nói tiếng Việt">
+                            <span>🎙️ Nói ghi chú</span>
+                        </button>
                         <span class="audio-note-saved-time" id="audioNoteModalSavedTime"></span>
                     </div>
                 </div>
@@ -1313,9 +1372,13 @@
         </div>
     </div>
 
+    <!-- Enhancements Dynamic Modals & Overlays Mount -->
+    <div id="enhancementsModalsRoot"></div>
+
     <!-- YouTube IFrame API -->
     <script src="https://www.youtube.com/iframe_api"></script>
-    <script src="sync.js?v=21.0"></script>
-    <script src="catalog.js?v=21.0"></script>
+    <script src="sync.js?v=22.0"></script>
+    <script src="catalog.js?v=22.0"></script>
+    <script src="enhancements.js?v=22.0"></script>
 </body>
 </html>

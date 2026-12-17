@@ -2,19 +2,24 @@
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
     <meta name="description" content="Đọc file EPUB và PDF dưới dạng văn bản thuần túy, cuộn liên tục không lật trang">
     <title>Trình Đọc EPUB & PDF — Văn Bản Thuần Túy</title>
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
     <link rel="apple-touch-icon" href="icon-192.png">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#0a0a0f">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="PlainReader">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Merriweather:wght@300;400;700&display=swap" rel="stylesheet">
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <link rel="stylesheet" href="style.css?v=8.0">
+    <link rel="stylesheet" href="style.css?v=22.0">
     <script>
         (function() {
             try {
@@ -189,8 +194,37 @@
                 <span id="wordCount">0 từ</span>
                 <span class="stat-divider">•</span>
                 <span id="charCount">0 ký tự</span>
+                <span class="stat-divider">•</span>
+                <span id="readPercentBadge">0%</span>
             </div>
         </div>
+        <div class="tts-bar" id="ttsBar">
+            <div class="tts-bar-left">
+                <button type="button" id="btnTtsToggle" class="tts-btn primary" title="Nghe đọc tự động (Text-to-Speech)">
+                    🔊 Đọc thành tiếng
+                </button>
+                <button type="button" id="btnTtsStop" class="tts-btn" title="Dừng đọc" style="display:none;">
+                    ⏹ Dừng
+                </button>
+                <select id="ttsSpeedSelect" class="tts-select" title="Tốc độ đọc TTS">
+                    <option value="0.85">0.85x</option>
+                    <option value="1" selected>1.0x</option>
+                    <option value="1.25">1.25x</option>
+                    <option value="1.5">1.5x</option>
+                    <option value="1.8">1.8x</option>
+                </select>
+                <select id="ttsVoiceSelect" class="tts-select" title="Giọng đọc"></select>
+            </div>
+            <div class="tts-bar-right">
+                <button type="button" id="btnHighlightSelection" class="tts-btn" title="Lưu đoạn văn vừa bôi đen vào Kho Ghi Chú">
+                    ✨ Lưu Highlight
+                </button>
+                <button type="button" id="btnOpenReaderHighlights" class="tts-btn" title="Xem danh sách Highlight đã lưu">
+                    📝 Highlight (<span id="readerHighlightsCount">0</span>)
+                </button>
+            </div>
+        </div>
+        <div id="readerHighlightsDrawer" class="reader-highlights-drawer" style="display:none;"></div>
         <article id="readerContent" class="reader-content">
             <!-- Text content will be inserted here -->
         </article>
@@ -209,6 +243,7 @@
     <!-- Libraries -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="app.js?v=8.0"></script>
+    <script src="sync.js?v=22.0"></script>
+    <script src="app.js?v=22.0"></script>
 </body>
 </html>

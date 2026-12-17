@@ -2396,7 +2396,9 @@
         }
 
         // Update tab content
-        [contentExplore, contentWishlist, contentFinished, contentAudio, contentHistory, contentRecommend].forEach(c => {
+        const contentNotesHub = document.getElementById('contentNotesHub');
+        const contentStats = document.getElementById('contentStats');
+        [contentExplore, contentWishlist, contentFinished, contentAudio, contentHistory, contentRecommend, contentNotesHub, contentStats].forEach(c => {
             if (c) c.classList.remove('active');
         });
 
@@ -2417,7 +2419,12 @@
         } else if (tabName === 'recommend') {
             if (contentRecommend) contentRecommend.classList.add('active');
             initRecommendationsTab();
+        } else if (tabName === 'notes-hub') {
+            if (contentNotesHub) contentNotesHub.classList.add('active');
+        } else if (tabName === 'stats') {
+            if (contentStats) contentStats.classList.add('active');
         }
+        window.dispatchEvent(new CustomEvent('plainreader:tabchange', { detail: { tab: tabName } }));
     }
 
     tabs.addEventListener('click', (e) => {
@@ -3564,6 +3571,7 @@
     // =========================================
     const audioElement = new Audio();
     audioElement.preload = 'metadata';
+    let _lastBridgeTimeUpdateAt = 0;
 
     let currentAudioSource = 'archive'; // 'archive' | 'youtube'
     let currentAudioType = 'archive';   // 'archive' | 'youtube'
@@ -4417,7 +4425,7 @@
 
             // Click anywhere on book frame (card) to open player modal WITHOUT auto-playing audio (keeps current audio intact)
             card.addEventListener('click', (e) => {
-                if (e.target.closest('.btn-history-resume, .btn-history-note, .btn-history-delete, .history-note-preview')) {
+                if (e.target.closest('.btn-history-resume, .btn-history-note, .btn-history-delete, .history-note-preview, .history-card-enhance-bar')) {
                     return;
                 }
                 openPlayerForHistoryItem(item, false);
@@ -4425,6 +4433,7 @@
 
             historyGrid.appendChild(card);
         });
+        window.dispatchEvent(new CustomEvent('plainreader:historyrendered', { detail: { count: displayList.length } }));
     }
 
     function updateHistoryCardProgress(identifier, cur, dur, pct) {
@@ -4488,6 +4497,16 @@
         }
 
         const isYt = item.type === 'youtube' || (id && id.startsWith('yt_'));
+        const customMap = loadFromStorage('plainreader-custom-audio', {});
+        const customEntry = customMap[id] || (item.type === 'custom' || (Array.isArray(item.tracks) && item.tracks.length > 0) ? item : null);
+        if (customEntry && Array.isArray(customEntry.tracks) && customEntry.tracks.length > 0) {
+            loadAndPlayCustomAudio(customEntry, item.currentTime || 0, autoPlay, item.trackIndex || 0);
+            openAudioPlayerModal();
+            if (autoPlay) {
+                showToast(`▶ Đang tiếp tục nghe "${customEntry.title || item.title}" [${formatTime(item.currentTime || 0)}]`);
+            }
+            return;
+        }
 
         // Nếu autoPlay = false (người dùng click vào khung sách để xem thông tin/ghi chú):
         // Mở chế độ xem trước (Preview), KHÔNG làm gián đoạn âm thanh đang phát ở nền!
@@ -6226,6 +6245,12 @@
             targetResumeTime = startTime;
         }
 
+        // Smart Resume (-7s) if returning after >5 minutes
+        if (isAutoResumed && targetResumeTime > 12 && savedProg && savedProg.updatedAt && (Date.now() - savedProg.updatedAt > 300000) && localStorage.getItem('plainreader-smart-resume') !== 'off') {
+            targetResumeTime = Math.max(0, targetResumeTime - 7);
+            showToast('⏪ Smart Resume: Tự lùi 7 giây để bắt nhịp');
+        }
+
         // Setup UI in player modal
         if (playerBookCover) playerBookCover.src = item.cover || `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`;
         if (playerBookTitle) playerBookTitle.textContent = item.title;
@@ -6431,7 +6456,12 @@
             if (sleepTimerMode === 'end') {
                 setSleepTimer('0');
                 showToast('Đã dừng phát theo hẹn giờ');
+                window.dispatchEvent(new CustomEvent('plainreader:sleeptimer-ended'));
+                return;
             }
+            window.dispatchEvent(new CustomEvent('plainreader:ended', {
+                detail: { identifier: ytCurrentItem ? (ytCurrentItem.identifier || `yt_${ytCurrentItem.videoId}`) : null }
+            }));
         }
     }
 
@@ -6466,6 +6496,23 @@
             if (dur > 0 && miniPlayerProgressLine) {
                 const percent = (cur / dur) * 100;
                 miniPlayerProgressLine.style.setProperty('--mini-progress', `${percent}%`);
+            }
+
+            const nowBridgeTs = Date.now();
+            if (nowBridgeTs - _lastBridgeTimeUpdateAt >= 1000) {
+                _lastBridgeTimeUpdateAt = nowBridgeTs;
+                window.dispatchEvent(new CustomEvent('plainreader:timeupdate', {
+                    detail: {
+                        currentTime: cur,
+                        duration: dur,
+                        identifier: ytCurrentItem ? (ytCurrentItem.identifier || `yt_${ytCurrentItem.videoId}`) : null,
+                        title: ytCurrentItem ? ytCurrentItem.title : '',
+                        author: ytCurrentItem ? (ytCurrentItem.author || 'YouTube') : 'YouTube',
+                        trackTitle: ytCurrentItem ? ytCurrentItem.title : '',
+                        cover: ytCurrentItem ? ytCurrentItem.cover : '',
+                        isPlaying: Boolean(ytPlayer && typeof ytPlayer.getPlayerState === 'function' && ytPlayer.getPlayerState() === 1)
+                    }
+                }));
             }
 
             // Save progress every 3 seconds
@@ -6733,6 +6780,11 @@
                 targetResumeTime = (resumeTime !== null && resumeTime !== undefined && resumeTime >= 0) ? resumeTime : 0;
             }
 
+            if (isAutoResumed && targetResumeTime > 12 && savedProg && savedProg.updatedAt && (Date.now() - savedProg.updatedAt > 300000) && localStorage.getItem('plainreader-smart-resume') !== 'off') {
+                targetResumeTime = Math.max(0, targetResumeTime - 7);
+                showToast('⏪ Smart Resume: Tự lùi 7 giây để bắt nhịp');
+            }
+
             // Populate Playlist
             renderPlayerPlaylist();
 
@@ -6925,6 +6977,7 @@
         if (typeof syncPlayerRecMiniTransport === 'function') {
             syncPlayerRecMiniTransport();
         }
+        window.dispatchEvent(new CustomEvent('plainreader:playstate', { detail: { isPlaying: Boolean(isPlaying) } }));
     }
 
     // Audio Element Event Listeners
@@ -6963,6 +7016,23 @@
             miniPlayerProgressLine.style.setProperty('--mini-progress', `${percent}%`);
         }
 
+        const nowBridgeTs = Date.now();
+        if (nowBridgeTs - _lastBridgeTimeUpdateAt >= 1000) {
+            _lastBridgeTimeUpdateAt = nowBridgeTs;
+            window.dispatchEvent(new CustomEvent('plainreader:timeupdate', {
+                detail: {
+                    currentTime: cur,
+                    duration: dur,
+                    identifier: currentAudiobook ? currentAudiobook.identifier : null,
+                    title: currentAudiobook ? currentAudiobook.title : '',
+                    author: currentAudiobook ? currentAudiobook.author : '',
+                    trackTitle: (currentAudiobook && currentAudiobook.tracks && currentAudiobook.tracks[currentTrackIndex]) ? currentAudiobook.tracks[currentTrackIndex].title : '',
+                    cover: currentAudiobook ? currentAudiobook.cover : '',
+                    isPlaying: !audioElement.paused
+                }
+            }));
+        }
+
         // Throttle progress saving every 2 seconds
         if (Math.floor(cur) % 2 === 0) {
             saveAudioProgress();
@@ -6974,6 +7044,7 @@
             audioElement.pause();
             setSleepTimer('0');
             showToast('Đã dừng phát theo hẹn giờ hết chương');
+            window.dispatchEvent(new CustomEvent('plainreader:sleeptimer-ended'));
             return;
         }
 
@@ -6982,6 +7053,9 @@
             playTrack(currentTrackIndex + 1, 0, true);
         } else {
             updatePlayPauseIcons(false);
+            window.dispatchEvent(new CustomEvent('plainreader:ended', {
+                detail: { identifier: currentAudiobook ? currentAudiobook.identifier : null }
+            }));
         }
     });
 
@@ -7330,12 +7404,35 @@
             showToast(`Đã hẹn giờ tắt sau ${mins} phút`);
 
             sleepTimerTimeout = setTimeout(() => {
-                audioElement.pause();
-                if (ytPlayer && ytPlayer.pauseVideo) {
-                    ytPlayer.pauseVideo();
+                const origAudioVol = audioElement.volume;
+                let origYtVol = 100;
+                if (ytPlayer && typeof ytPlayer.getVolume === 'function') {
+                    try { origYtVol = ytPlayer.getVolume(); } catch (e) {}
                 }
-                setSleepTimer('0');
-                showToast('⏱️ Đã tắt nhạc theo hẹn giờ');
+                let step = 0;
+                const totalSteps = 20;
+                const fadeInterval = setInterval(() => {
+                    step++;
+                    const ratio = Math.max(0, 1 - step / totalSteps);
+                    try { audioElement.volume = origAudioVol * ratio; } catch (e) {}
+                    if (ytPlayer && typeof ytPlayer.setVolume === 'function') {
+                        try { ytPlayer.setVolume(Math.round(origYtVol * ratio)); } catch (e) {}
+                    }
+                    if (step >= totalSteps) {
+                        clearInterval(fadeInterval);
+                        audioElement.pause();
+                        try { audioElement.volume = origAudioVol; } catch (e) {}
+                        if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
+                            try { ytPlayer.pauseVideo(); } catch (e) {}
+                        }
+                        if (ytPlayer && typeof ytPlayer.setVolume === 'function') {
+                            try { ytPlayer.setVolume(origYtVol); } catch (e) {}
+                        }
+                        setSleepTimer('0');
+                        showToast('⏱️ Đã giảm âm lượng & dừng phát theo hẹn giờ');
+                        window.dispatchEvent(new CustomEvent('plainreader:sleeptimer-ended'));
+                    }
+                }, 250);
             }, mins * 60 * 1000);
         }
     }
@@ -8168,7 +8265,7 @@
 
         progressMap[currentAudiobook.identifier] = {
             identifier: currentAudiobook.identifier,
-            type: 'archive',
+            type: currentAudiobook.isCustom ? 'custom' : 'archive',
             title: currentAudiobook.title,
             author: currentAudiobook.author,
             cover: currentAudiobook.cover,
@@ -11799,6 +11896,146 @@ Trả về duy nhất định dạng JSON thuần không có markdown code block
             runRecommendationSearch('', 'all', 'all', 1, false);
         }
     }
+
+    function loadAndPlayCustomAudio(item, startTime = null, autoPlay = true, trackIndex = null) {
+        if (!item || !Array.isArray(item.tracks) || item.tracks.length === 0) return;
+
+        if (typeof closeInPlayerRecommendations8 === 'function') {
+            closeInPlayerRecommendations8();
+        }
+        if (isViewingPreview) {
+            isViewingPreview = false;
+            previewViewingBook = null;
+            if (playerBgPlayingPill) playerBgPlayingPill.style.display = 'none';
+            if (playerNowPlayingPill) {
+                playerNowPlayingPill.style.display = 'inline-flex';
+                if (playerNowPlayingText) playerNowPlayingText.textContent = 'Now Playing';
+            }
+        }
+
+        const identifier = item.identifier || ('custom_' + Date.now());
+        const tracks = item.tracks.map((t, i) => ({
+            index: i,
+            fileName: t.fileName || t.title || `Track ${i + 1}`,
+            title: t.title || `Phần ${i + 1}`,
+            duration: t.duration || 0,
+            durationFormatted: formatTime(t.duration || 0),
+            url: t.url
+        }));
+
+        currentAudiobook = {
+            identifier,
+            type: 'custom',
+            isCustom: true,
+            title: item.title || 'Audio cá nhân',
+            author: item.author || 'Nguồn cá nhân',
+            description: item.description || 'Âm thanh được nhập trực tiếp từ liên kết hoặc tệp cá nhân.',
+            cover: item.cover || 'icon-192.png',
+            tracks,
+            totalTracks: tracks.length
+        };
+
+        if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
+            try { ytPlayer.pauseVideo(); } catch (e) {}
+        }
+        stopYtProgressLoop();
+        currentAudioType = 'archive';
+        ytCurrentItem = null;
+
+        const ytScreen = document.getElementById('playerYoutubeScreen');
+        if (ytScreen) {
+            ytScreen.classList.add('audio-mode');
+            ytScreen.classList.remove('video-mode');
+        }
+        const coverBox = document.getElementById('playerCoverBox');
+        if (coverBox) coverBox.style.display = 'block';
+        const btnToggleVideo = document.getElementById('btnToggleVideoMode');
+        if (btnToggleVideo) btnToggleVideo.style.display = 'none';
+
+        const sourceTag = document.getElementById('playerSourceTag');
+        if (sourceTag) sourceTag.classList.remove('is-youtube');
+        if (playerSourceTagText) playerSourceTagText.textContent = 'Source: Cá nhân / RSS';
+
+        if (audioPlayerModal) {
+            audioPlayerModal.classList.remove('is-youtube');
+            const dialog = audioPlayerModal.querySelector('.audio-player-dialog');
+            if (dialog) dialog.classList.remove('is-youtube');
+        }
+
+        const badgeSourceText = document.getElementById('playerBadgeSourceText');
+        if (badgeSourceText) badgeSourceText.textContent = 'Audio Cá Nhân';
+
+        if (playerBookCover) playerBookCover.src = currentAudiobook.cover;
+        if (playerBookTitle) playerBookTitle.textContent = currentAudiobook.title;
+        if (playerBookAuthor) playerBookAuthor.textContent = currentAudiobook.author;
+        if (playerTotalChaptersBadge) playerTotalChaptersBadge.textContent = `${tracks.length} Phần`;
+        if (playlistChapterHeader) playlistChapterHeader.textContent = `${tracks.length} Phần`;
+        if (playerArchiveLink) playerArchiveLink.href = tracks[0].url || '#';
+        const extText = document.getElementById('playerExternalLinkText');
+        if (extText) extText.textContent = 'Mở link nguồn';
+        if (playerBookDescription) playerBookDescription.innerHTML = `<p>${escapeHtml(currentAudiobook.description)}</p>`;
+
+        const progressMap = loadFromStorage(STORAGE_AUDIO_PROGRESS, {});
+        const savedProg = progressMap[identifier];
+        let targetTrack = trackIndex !== null && trackIndex !== undefined ? Math.min(trackIndex, tracks.length - 1) : (savedProg?.trackIndex || 0);
+        let targetResume = (startTime !== null && startTime !== undefined && startTime > 0) ? startTime : (savedProg?.currentTime > 2 ? savedProg.currentTime : 0);
+
+        if (targetResume > 12 && savedProg && savedProg.updatedAt && (Date.now() - savedProg.updatedAt > 300000) && localStorage.getItem('plainreader-smart-resume') !== 'off') {
+            targetResume = Math.max(0, targetResume - 7);
+            showToast('⏪ Smart Resume: Tự lùi 7 giây để bắt nhịp');
+        }
+
+        renderPlayerPlaylist();
+        switchPlaylistTab('chapters');
+        updateBookmarkButtonState();
+        updateNoteIndicator();
+        playTrack(targetTrack, targetResume, autoPlay);
+        openAudioPlayerModal();
+    }
+
+    window.PlainReaderBridge = {
+        audioElement,
+        getState: () => ({
+            type: currentAudioType,
+            audiobook: currentAudiobook,
+            trackIndex: currentTrackIndex,
+            ytItem: ytCurrentItem,
+            ytPlayer: ytPlayer,
+            isPlaying: isAudioActiveAndPlaying(),
+            identifier: getActiveSessionIdentifier(),
+            title: getActiveAudioTitle(),
+            author: (currentAudioType === 'youtube' ? (ytCurrentItem?.author || 'YouTube') : (currentAudiobook?.author || 'Internet Archive')),
+            trackTitle: (currentAudioType === 'youtube' ? (ytCurrentItem?.title || '') : (currentAudiobook?.tracks?.[currentTrackIndex]?.title || '')),
+            cover: (currentAudioType === 'youtube' ? (ytCurrentItem?.cover || '') : (currentAudiobook?.cover || '')),
+            currentTime: (currentAudioType === 'youtube' ? (ytPlayer?.getCurrentTime?.() || 0) : (audioElement.currentTime || 0)),
+            duration: (currentAudioType === 'youtube' ? (ytPlayer?.getDuration?.() || ytCurrentItem?.duration || 0) : (audioElement.duration || currentAudiobook?.tracks?.[currentTrackIndex]?.duration || 0))
+        }),
+        togglePlay: () => { const btn = document.getElementById('btnPlayerPlay'); if (btn) btn.click(); },
+        seekBy: (delta) => {
+            if (currentAudioType === 'youtube' && ytPlayer?.getCurrentTime) {
+                const t = Math.max(0, ytPlayer.getCurrentTime() + delta);
+                ytPlayer.seekTo(t, true);
+            } else if (audioElement.src) {
+                audioElement.currentTime = Math.max(0, Math.min(audioElement.duration || 0, audioElement.currentTime + delta));
+            }
+        },
+        seekTo: (sec) => {
+            if (currentAudioType === 'youtube' && ytPlayer?.seekTo) ytPlayer.seekTo(sec, true);
+            else if (audioElement.src) audioElement.currentTime = Math.max(0, sec);
+        },
+        playPrev: () => { const btn = document.getElementById('btnPlayerPrev'); if (btn) btn.click(); },
+        playNext: () => { const btn = document.getElementById('btnPlayerNext'); if (btn) btn.click(); },
+        loadAndPlayYoutube,
+        loadAndPlayAudiobook,
+        loadAndPlayCustomAudio,
+        openPlayerForHistoryItem,
+        renderAudioHistoryTab,
+        updateCounts,
+        switchTab,
+        showToast,
+        formatTime,
+        getGeminiKey: () => localStorage.getItem(STORAGE_GEMINI_KEY) || DEFAULT_GEMINI_KEY
+    };
 
     renderSearchHistoryDatalist();
 

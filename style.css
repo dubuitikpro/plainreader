@@ -58,6 +58,15 @@
     --shadow-lg: 0 16px 64px rgba(0, 0, 0, 0.12);
 }
 
+[data-theme="oled"] {
+    --bg-primary: #000000;
+    --bg-secondary: #050508;
+    --bg-card: rgba(255, 255, 255, 0.035);
+    --bg-card-hover: rgba(255, 255, 255, 0.07);
+    --bg-glass: rgba(0, 0, 0, 0.92);
+    --border: rgba(255, 255, 255, 0.09);
+}
+
 [data-theme="light"] .orb {
     opacity: 0.12;
 }
@@ -1080,6 +1089,134 @@ body {
 
     .sidebar {
         width: 260px;
+    }
+}
+
+/* ========================================
+   Reader TTS Bar, Paragraph Highlights & Mobile Containment
+   ======================================== */
+html, body {
+    overflow-x: hidden;
+    overflow-x: clip;
+    max-width: 100%;
+}
+
+.tts-bar {
+    max-width: var(--reader-max-width);
+    margin: 0 auto 12px auto;
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-sizing: border-box;
+}
+
+.tts-bar-left,
+.tts-bar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.tts-btn {
+    padding: 7px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-primary);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+
+.tts-btn.primary {
+    background: linear-gradient(135deg, #6c5ce7, #00b894);
+    border: none;
+    color: #fff;
+}
+
+.tts-btn:hover {
+    border-color: var(--accent);
+}
+
+.tts-select {
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: 0.78rem;
+    max-width: 170px;
+}
+
+.reader-paragraph {
+    margin: 0 0 1em 0;
+    padding: 4px 8px;
+    border-radius: 8px;
+    transition: background 0.2s ease, box-shadow 0.2s ease;
+    cursor: pointer;
+}
+
+.reader-paragraph:hover {
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.reader-paragraph.tts-speaking {
+    background: rgba(108, 92, 231, 0.22);
+    box-shadow: inset 3px 0 0 #00b894;
+}
+
+.reader-paragraph.reader-highlighted {
+    background: rgba(253, 203, 110, 0.16);
+    box-shadow: inset 3px 0 0 #fdcb6e;
+}
+
+.reader-highlights-drawer {
+    max-width: var(--reader-max-width);
+    margin: 0 auto 16px auto;
+    padding: 14px 16px;
+    border-radius: 14px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-sizing: border-box;
+}
+
+.reader-highlight-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.2);
+    border-left: 3px solid #fdcb6e;
+    font-size: 0.86rem;
+    line-height: 1.5;
+}
+
+[data-theme="light"] .reader-highlight-item {
+    background: rgba(0, 0, 0, 0.03);
+}
+
+@media (max-width: 768px) {
+    .tts-bar {
+        margin: 8px 12px 12px 12px;
+        padding: 10px 12px;
+    }
+    .tts-select {
+        font-size: 16px;
+        max-width: 140px;
     }
 }
 

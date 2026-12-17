@@ -45,6 +45,15 @@
     const MIN_FONT_SIZE = 12;
     const MAX_FONT_SIZE = 32;
     let chapters = []; // { id, title, content, visible }
+    let currentFileMeta = null; // { id, title, format }
+
+    // TTS & Synced Progress State
+    const STORAGE_READER_PROGRESS = 'plainreader-reader-progress';
+    const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+    let ttsParagraphs = [];
+    let ttsIndex = 0;
+    let ttsActive = false;
+    let ttsLastSavedAt = 0;
 
     // =========================================
     // PDF.js Worker Setup
@@ -273,14 +282,38 @@
             header.appendChild(title);
             block.appendChild(header);
 
-            // Content
-            const content = document.createTextNode(ch.content);
-            block.appendChild(content);
+            // Split chapter content into interactive paragraphs for TTS & Highlighting
+            const savedHighlights = getCurrentBookRecord()?.highlights || [];
+            const highlightedSet = new Set(savedHighlights.map(h => h.text));
+            const rawParas = (ch.content || '').split(/\n{2,}/).map(s => s.trim()).filter(Boolean);
+            rawParas.forEach((paraText, pIdx) => {
+                const p = document.createElement('p');
+                p.className = 'reader-paragraph';
+                if (highlightedSet.has(paraText)) {
+                    p.classList.add('reader-highlighted');
+                }
+                p.dataset.chapterTitle = ch.title || '';
+                p.dataset.paraIdx = String(pIdx);
+                p.textContent = paraText;
+                p.title = 'Nhấn để đọc từ đoạn này (khi bật TTS) hoặc bôi đen để lưu Highlight';
+                p.addEventListener('click', () => {
+                    if (ttsActive) {
+                        const idx = ttsParagraphs.indexOf(p);
+                        if (idx >= 0) {
+                            ttsIndex = idx;
+                            speakCurrentParagraph();
+                        }
+                    }
+                });
+                block.appendChild(p);
+            });
 
             readerContent.appendChild(block);
             allText += ch.content + '\n\n';
         });
 
+        ttsParagraphs = Array.from(readerContent.querySelectorAll('.reader-paragraph'));
+        renderReaderHighlightsDrawer();
         updateStats(allText);
     }
 
@@ -352,6 +385,11 @@
             await sleep(200);
 
             fileNameEl.textContent = file.name;
+            currentFileMeta = {
+                id: 'reader_' + file.name.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 64),
+                title: file.name.replace(/\.[^.]+$/, ''),
+                format: ext.toUpperCase()
+            };
             renderChapterList('');
             renderReaderContent();
             updateSidebarToggleIndicator();
@@ -360,6 +398,7 @@
             await sleep(300);
             hideLoading();
             showReader();
+            restoreSavedReadingPosition();
         } catch (err) {
             hideLoading();
             console.error('Error processing file:', err);
@@ -766,6 +805,7 @@
     }
 
     function showUpload() {
+        stopTtsPlayback();
         readerSection.style.display = 'none';
         uploadSection.style.display = 'flex';
         headerActions.style.display = 'none';
@@ -774,6 +814,7 @@
         readerContent.innerHTML = '';
         chapterList.innerHTML = '';
         chapters = [];
+        currentFileMeta = null;
         fileInput.value = '';
     }
 
@@ -816,14 +857,284 @@
     initFontSize();
 
     // =========================================
-    // Scroll to top
+    // Scroll to top & Synced Reading Progress
     // =========================================
+    function loadReaderProgressMap() {
+        try {
+            const raw = localStorage.getItem(STORAGE_READER_PROGRESS);
+            return raw ? JSON.parse(raw) : {};
+        } catch (e) { return {}; }
+    }
+
+    function saveReaderProgressMap(map, sync = true) {
+        try {
+            localStorage.setItem(STORAGE_READER_PROGRESS, JSON.stringify(map));
+            if (sync && window.PlainSync && typeof window.PlainSync.triggerAutoSync === 'function') {
+                window.PlainSync.triggerAutoSync();
+            }
+        } catch (e) {}
+    }
+
+    function getCurrentBookRecord() {
+        if (!currentFileMeta) return null;
+        const map = loadReaderProgressMap();
+        return map[currentFileMeta.id] || null;
+    }
+
+    function computeScrollPercent() {
+        const docEl = document.documentElement;
+        const maxScroll = Math.max(1, docEl.scrollHeight - window.innerHeight);
+        return Math.min(100, Math.max(0, Math.round((window.scrollY / maxScroll) * 100)));
+    }
+
+    function getCurrentVisibleChapterTitle() {
+        const blocks = readerContent.querySelectorAll('.chapter-block');
+        let current = '';
+        for (const blk of blocks) {
+            const rect = blk.getBoundingClientRect();
+            if (rect.top <= 160) {
+                current = blk.querySelector('.chapter-block-title')?.textContent || current;
+            }
+        }
+        return current;
+    }
+
+    function persistCurrentReadingProgress(force = false) {
+        if (!currentFileMeta || readerSection.style.display === 'none') return;
+        const now = Date.now();
+        if (!force && now - ttsLastSavedAt < 2500) return;
+        ttsLastSavedAt = now;
+
+        const pct = computeScrollPercent();
+        const badge = document.getElementById('readPercentBadge');
+        if (badge) badge.textContent = pct + '%';
+
+        const map = loadReaderProgressMap();
+        const existing = map[currentFileMeta.id] || {};
+        map[currentFileMeta.id] = {
+            ...existing,
+            id: currentFileMeta.id,
+            title: currentFileMeta.title,
+            format: currentFileMeta.format,
+            percent: pct,
+            chapterTitle: getCurrentVisibleChapterTitle() || existing.chapterTitle || '',
+            highlights: Array.isArray(existing.highlights) ? existing.highlights : [],
+            updatedAt: now
+        };
+        saveReaderProgressMap(map, true);
+    }
+
+    function restoreSavedReadingPosition() {
+        const rec = getCurrentBookRecord();
+        if (!rec || !rec.percent || rec.percent <= 2) return;
+        setTimeout(() => {
+            const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            window.scrollTo({ top: Math.round((rec.percent / 100) * maxScroll), behavior: 'smooth' });
+            const badge = document.getElementById('readPercentBadge');
+            if (badge) badge.textContent = rec.percent + '%';
+        }, 250);
+    }
+
+    function renderReaderHighlightsDrawer() {
+        const drawer = document.getElementById('readerHighlightsDrawer');
+        const countEl = document.getElementById('readerHighlightsCount');
+        const rec = getCurrentBookRecord();
+        const list = (rec && Array.isArray(rec.highlights)) ? rec.highlights : [];
+        if (countEl) countEl.textContent = list.length;
+        if (!drawer) return;
+        if (list.length === 0) {
+            drawer.innerHTML = '<div style="font-size:0.84rem;color:var(--text-secondary);">Chưa có highlight nào. Bôi đen đoạn chữ bất kỳ rồi bấm "✨ Lưu Highlight" để lưu và đồng bộ lên Kho Ghi Chú!</div>';
+            return;
+        }
+        drawer.innerHTML = list.map((hl, idx) => `
+            <div class="reader-highlight-item">
+                <div>
+                    <div style="font-size:0.72rem;color:#fdcb6e;margin-bottom:3px;">${hl.chapterTitle || 'Trích dẫn'}</div>
+                    <div>${hl.text.replace(/</g, '&lt;')}</div>
+                </div>
+                <button type="button" class="tts-btn" data-del-hl="${idx}" title="Xóa highlight">✕</button>
+            </div>
+        `).join('');
+        drawer.querySelectorAll('[data-del-hl]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const idx = parseInt(btn.dataset.delHl, 10);
+                const map = loadReaderProgressMap();
+                if (currentFileMeta && map[currentFileMeta.id] && Array.isArray(map[currentFileMeta.id].highlights)) {
+                    map[currentFileMeta.id].highlights.splice(idx, 1);
+                    saveReaderProgressMap(map, true);
+                    renderReaderHighlightsDrawer();
+                }
+            });
+        });
+    }
+
+    function saveSelectionAsHighlight() {
+        if (!currentFileMeta) return;
+        const sel = window.getSelection ? window.getSelection() : null;
+        const text = (sel ? sel.toString() : '').trim();
+        if (!text || text.length < 3) {
+            alert('Hãy bôi đen (chọn) một đoạn văn bản trước khi bấm "✨ Lưu Highlight".');
+            return;
+        }
+        let chapterTitle = getCurrentVisibleChapterTitle();
+        if (sel && sel.anchorNode && sel.anchorNode.parentElement) {
+            const p = sel.anchorNode.parentElement.closest('.reader-paragraph');
+            if (p) {
+                p.classList.add('reader-highlighted');
+                chapterTitle = p.dataset.chapterTitle || chapterTitle;
+            }
+        }
+        const map = loadReaderProgressMap();
+        const rec = map[currentFileMeta.id] || {
+            id: currentFileMeta.id,
+            title: currentFileMeta.title,
+            format: currentFileMeta.format,
+            percent: computeScrollPercent(),
+            highlights: []
+        };
+        if (!Array.isArray(rec.highlights)) rec.highlights = [];
+        rec.highlights.unshift({ text: text.slice(0, 600), chapterTitle, createdAt: Date.now() });
+        rec.updatedAt = Date.now();
+        map[currentFileMeta.id] = rec;
+        saveReaderProgressMap(map, true);
+        renderReaderHighlightsDrawer();
+        if (sel && sel.removeAllRanges) sel.removeAllRanges();
+    }
+
+    // =========================================
+    // Text-to-Speech (Read Aloud)
+    // =========================================
+    const btnTtsToggle = document.getElementById('btnTtsToggle');
+    const btnTtsStop = document.getElementById('btnTtsStop');
+    const ttsSpeedSelect = document.getElementById('ttsSpeedSelect');
+    const ttsVoiceSelect = document.getElementById('ttsVoiceSelect');
+    let sortedTtsVoices = [];
+
+    function populateTtsVoices() {
+        if (!ttsSupported || !ttsVoiceSelect) return;
+        const voices = window.speechSynthesis.getVoices().slice();
+        if (!voices || voices.length === 0) return;
+        voices.sort((a, b) => {
+            const aVi = a.lang.toLowerCase().startsWith('vi') ? 0 : 1;
+            const bVi = b.lang.toLowerCase().startsWith('vi') ? 0 : 1;
+            return aVi - bVi;
+        });
+        sortedTtsVoices = voices;
+        const prev = ttsVoiceSelect.value;
+        ttsVoiceSelect.innerHTML = sortedTtsVoices.map((v, i) => `<option value="${i}">${v.name} (${v.lang})</option>`).join('');
+        if (prev && sortedTtsVoices[prev]) ttsVoiceSelect.value = prev;
+    }
+
+    function clearTtsHighlight() {
+        ttsParagraphs.forEach(p => p.classList.remove('tts-speaking'));
+    }
+
+    function stopTtsPlayback() {
+        ttsActive = false;
+        if (ttsSupported) {
+            try { window.speechSynthesis.cancel(); } catch (e) {}
+        }
+        clearTtsHighlight();
+        if (btnTtsToggle) btnTtsToggle.textContent = '🔊 Đọc thành tiếng';
+        if (btnTtsStop) btnTtsStop.style.display = 'none';
+    }
+
+    function speakCurrentParagraph() {
+        if (!ttsSupported || !ttsActive) return;
+        if (ttsIndex >= ttsParagraphs.length) {
+            stopTtsPlayback();
+            return;
+        }
+        window.speechSynthesis.cancel();
+        clearTtsHighlight();
+
+        const p = ttsParagraphs[ttsIndex];
+        p.classList.add('tts-speaking');
+        p.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+        const utter = new SpeechSynthesisUtterance(p.textContent);
+        utter.rate = parseFloat(ttsSpeedSelect?.value || '1') || 1;
+        utter.lang = 'vi-VN';
+        const voices = sortedTtsVoices.length > 0 ? sortedTtsVoices : window.speechSynthesis.getVoices();
+        const chosenIdx = parseInt(ttsVoiceSelect?.value || '0', 10);
+        if (voices[chosenIdx]) {
+            utter.voice = voices[chosenIdx];
+            utter.lang = voices[chosenIdx].lang;
+        }
+        utter.onend = () => {
+            if (!ttsActive) return;
+            ttsIndex++;
+            speakCurrentParagraph();
+        };
+        utter.onerror = () => {
+            if (ttsActive) stopTtsPlayback();
+        };
+        window.speechSynthesis.speak(utter);
+    }
+
+    if (ttsSupported) {
+        populateTtsVoices();
+        window.speechSynthesis.onvoiceschanged = populateTtsVoices;
+    }
+
+    if (btnTtsToggle) {
+        btnTtsToggle.addEventListener('click', () => {
+            if (!ttsSupported) {
+                alert('Trình duyệt hiện tại không hỗ trợ Web Speech TTS.');
+                return;
+            }
+            if (ttsActive) {
+                stopTtsPlayback();
+                return;
+            }
+            if (ttsParagraphs.length === 0) return;
+            ttsActive = true;
+            // Start from first visible paragraph near viewport top
+            const firstVisible = ttsParagraphs.findIndex(p => p.getBoundingClientRect().bottom > 80);
+            ttsIndex = firstVisible >= 0 ? firstVisible : 0;
+            btnTtsToggle.textContent = '⏸ Tạm dừng đọc';
+            if (btnTtsStop) btnTtsStop.style.display = 'inline-flex';
+            speakCurrentParagraph();
+        });
+    }
+
+    if (btnTtsStop) {
+        btnTtsStop.addEventListener('click', stopTtsPlayback);
+    }
+
+    if (ttsSpeedSelect) {
+        ttsSpeedSelect.addEventListener('change', () => {
+            if (ttsActive) speakCurrentParagraph();
+        });
+    }
+
+    document.getElementById('btnHighlightSelection')?.addEventListener('click', saveSelectionAsHighlight);
+    document.getElementById('btnOpenReaderHighlights')?.addEventListener('click', () => {
+        const drawer = document.getElementById('readerHighlightsDrawer');
+        if (!drawer) return;
+        const showing = drawer.style.display !== 'none';
+        drawer.style.display = showing ? 'none' : 'flex';
+        if (!showing) renderReaderHighlightsDrawer();
+    });
+
+    if (window.PlainSync && typeof window.PlainSync.init === 'function') {
+        window.PlainSync.init(() => {
+            renderReaderHighlightsDrawer();
+        });
+    }
+
     window.addEventListener('scroll', () => {
         if (window.scrollY > 600) {
             scrollTopBtn.style.display = 'flex';
         } else {
             scrollTopBtn.style.display = 'none';
         }
+        persistCurrentReadingProgress(false);
+    });
+
+    window.addEventListener('beforeunload', () => {
+        stopTtsPlayback();
+        persistCurrentReadingProgress(true);
     });
 
     scrollTopBtn.addEventListener('click', () => {

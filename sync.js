@@ -22,6 +22,11 @@
     const STORAGE_AUDIO_LAST_PLAYED = 'plainreader-audio-last-played';
     const STORAGE_AUDIO_STATE = 'plainreader-audio-state';
     const STORAGE_SEARCH_HISTORY = 'plainreader-search-history';
+    const STORAGE_STATS = 'plainreader-stats';
+    const STORAGE_BOOK_META = 'plainreader-book-meta';
+    const STORAGE_AUDIO_QUEUE = 'plainreader-audio-queue';
+    const STORAGE_READER_PROGRESS = 'plainreader-reader-progress';
+    const STORAGE_CUSTOM_AUDIO = 'plainreader-custom-audio';
     const STORAGE_LAST_UPDATED = 'plainreader-last-updated';
     const STORAGE_LAST_SYNC_TIME = 'plainreader-last-sync-time';
 
@@ -63,6 +68,11 @@
             lastPlayedId: parse(STORAGE_AUDIO_LAST_PLAYED, null),
             audioState: parse(STORAGE_AUDIO_STATE, null),
             searchHistory: parse(STORAGE_SEARCH_HISTORY, []),
+            stats: parse(STORAGE_STATS, {}),
+            bookMeta: parse(STORAGE_BOOK_META, {}),
+            audioQueue: parse(STORAGE_AUDIO_QUEUE, []),
+            readerProgress: parse(STORAGE_READER_PROGRESS, {}),
+            customAudio: parse(STORAGE_CUSTOM_AUDIO, {}),
             theme: localStorage.getItem(STORAGE_THEME) || 'dark'
         };
     }
@@ -100,6 +110,11 @@
                 if (data.lastPlayedId) localStorage.setItem(STORAGE_AUDIO_LAST_PLAYED, JSON.stringify(data.lastPlayedId));
                 if (data.audioState) localStorage.setItem(STORAGE_AUDIO_STATE, JSON.stringify(data.audioState));
                 if (data.searchHistory) localStorage.setItem(STORAGE_SEARCH_HISTORY, JSON.stringify(data.searchHistory));
+                if (data.stats) localStorage.setItem(STORAGE_STATS, JSON.stringify(data.stats));
+                if (data.bookMeta) localStorage.setItem(STORAGE_BOOK_META, JSON.stringify(data.bookMeta));
+                if (data.audioQueue) localStorage.setItem(STORAGE_AUDIO_QUEUE, JSON.stringify(data.audioQueue));
+                if (data.readerProgress) localStorage.setItem(STORAGE_READER_PROGRESS, JSON.stringify(data.readerProgress));
+                if (data.customAudio) localStorage.setItem(STORAGE_CUSTOM_AUDIO, JSON.stringify(data.customAudio));
                 if (data.theme) {
                     localStorage.setItem(STORAGE_THEME, data.theme);
                     document.documentElement.setAttribute('data-theme', data.theme);
@@ -110,6 +125,7 @@
             if (typeof onSyncUpdateCallback === 'function') {
                 onSyncUpdateCallback(data);
             }
+            window.dispatchEvent(new CustomEvent('plainreader:synced', { detail: data }));
             return true;
         } catch (e) {
             console.error('Error applying synced data:', e);
