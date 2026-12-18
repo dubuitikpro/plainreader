@@ -2185,33 +2185,73 @@
         }
     }
 
-    // Search Form submission (fires on iOS keyboard 'Search' key)
+    let skipNextRecInitLoad = false;
+    let recRequestSeq = 0;
+
+    function askAiFromMainSearch(rawQuery) {
+        const q = String(rawQuery || '').trim();
+        if (!q) {
+            skipNextRecInitLoad = false;
+            switchTab('recommend');
+            if (searchInput) searchInput.focus();
+            showToast('💡 Nhập câu hỏi hoặc chủ đề bạn muốn nhờ AI gợi ý!');
+            return;
+        }
+        saveSearchHistory(q);
+        if (recAiPromptInput) recAiPromptInput.value = q;
+        currentRecEngine = 'ai';
+        currentRecPage = 1;
+        skipNextRecInitLoad = true;
+        switchTab('recommend');
+        skipNextRecInitLoad = false;
+
+        if (recEngineNav) {
+            recEngineNav.querySelectorAll('.rec-engine-btn').forEach(b => {
+                b.classList.toggle('active', b.dataset.engine === 'ai');
+            });
+        }
+        const titleEl = document.getElementById('recResultsTitle');
+        if (titleEl) {
+            titleEl.innerHTML = `<span>🤖 Trợ lý AI gợi ý cho: "${escapeHtml(q)}"</span> <button type="button" id="btnSwitchDirectLibrary" class="flashback-btn" style="margin-left:8px;vertical-align:middle;">📖 Tìm trong thư viện</button>`;
+            document.getElementById('btnSwitchDirectLibrary')?.addEventListener('click', () => performSearch(q));
+        }
+        if (recEndMessage) recEndMessage.style.display = 'none';
+        if (btnRecLoadMore) btnRecLoadMore.style.display = 'block';
+        runRecommendationSearch(q, 'ai', currentRecMood, 1, false);
+    }
+
+    // Search Form submission (unified Ask AI primary action; Library search available via #btnSearchLibraryDirect)
     const searchForm = document.getElementById('searchBox');
     if (searchForm && searchForm.tagName === 'FORM') {
         searchForm.addEventListener('submit', (e) => {
             e.preventDefault();
             if (searchInput) searchInput.blur();
-            performSearch(searchInput.value);
+            askAiFromMainSearch(searchInput.value);
         });
     }
 
     btnSearch.addEventListener('click', (e) => {
         e.preventDefault();
         if (searchInput) searchInput.blur();
-        performSearch(searchInput.value);
+        askAiFromMainSearch(searchInput.value);
     });
 
     btnSearch.addEventListener('touchend', (e) => {
         e.preventDefault();
         if (searchInput) searchInput.blur();
-        performSearch(searchInput.value);
+        askAiFromMainSearch(searchInput.value);
     }, { passive: false });
+
+    document.getElementById('btnSearchLibraryDirect')?.addEventListener('click', () => {
+        if (searchInput) searchInput.blur();
+        performSearch(searchInput.value);
+    });
 
     searchInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
             e.preventDefault();
             searchInput.blur();
-            performSearch(searchInput.value);
+            askAiFromMainSearch(searchInput.value);
         }
     });
 
@@ -9312,8 +9352,74 @@ Trả về duy nhất định dạng JSON thuần không có markdown code block
     let isRecLoadingMore = false;
 
     // Core Recommendation Engine Search & Filter (Abundant multi-source feeds just like Open Library)
+    async function fetchWorkersAiRecommendations(query) {
+        const pin = (localStorage.getItem('plainreader-sync-pin') || '').trim();
+        if (!pin || !query) return null;
+        try {
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 16000);
+            const res = await fetch('https://plainreader-sync.dinoleeht2m.workers.dev/ai/recommend', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Sync-Pin': pin
+                },
+                body: JSON.stringify({ query }),
+                signal: ctrl.signal
+            });
+            clearTimeout(tid);
+            if (!res.ok) return null;
+            const data = await res.json();
+            if (!data || !Array.isArray(data.books) || data.books.length === 0) return null;
+
+            const enriched = await Promise.all(data.books.map(async (b, idx) => {
+                let olKey = `ai_worker_${Date.now()}_${idx}`;
+                let coverUrl = '';
+                let rating = 4.6;
+                let ratingsCount = 0;
+                const lookupTitle = b.originalTitle || b.title;
+                try {
+                    const ac = new AbortController();
+                    const t = setTimeout(() => ac.abort(), 4000);
+                    const olRes = await fetch(`https://openlibrary.org/search.json?title=${encodeURIComponent(lookupTitle)}&limit=1`, { signal: ac.signal });
+                    clearTimeout(t);
+                    if (olRes.ok) {
+                        const olData = await olRes.json();
+                        const doc = olData?.docs?.[0];
+                        if (doc) {
+                            if (doc.key) olKey = doc.key;
+                            if (doc.cover_i) coverUrl = `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg`;
+                            if (doc.ratings_average) rating = Math.round(doc.ratings_average * 10) / 10;
+                            if (doc.ratings_count) ratingsCount = doc.ratings_count;
+                        }
+                    }
+                } catch {}
+                return {
+                    key: olKey,
+                    title: b.title,
+                    titleVi: b.title,
+                    originalTitle: b.originalTitle || b.title,
+                    author: b.author || 'Nhiều tác giả',
+                    year: b.year || null,
+                    coverUrl,
+                    rating,
+                    ratingsCount,
+                    reason: b.reason || '',
+                    source: 'ai',
+                    sourceLabel: '🤖 Cloudflare AI'
+                };
+            }));
+
+            return { analysis: data.analysis || '', books: enriched };
+        } catch (err) {
+            console.warn('Workers AI recommend fallback:', err);
+            return null;
+        }
+    }
+
     async function runRecommendationSearch(query = '', engine = 'all', mood = 'all', page = 1, append = false) {
         if (!recBooksGrid) return;
+        const mySeq = ++recRequestSeq;
 
         if (recLoading) recLoading.style.display = 'flex';
         if (!append) {
@@ -9404,15 +9510,23 @@ Trả về duy nhất định dạng JSON thuần không có markdown code block
                 if (recLoadingText) recLoadingText.textContent = `Trợ lý AI đang phân tích nhu cầu "${query}" và tìm sách phù hợp nhất...`;
 
                 let liveAiBooks = [];
-                if (savedApiKey) {
-                    try {
-                        const aiData = await fetchLiveGeminiRecommendations(query, savedApiKey);
-                        if (aiData && aiData.books && aiData.books.length > 0) {
-                            liveAiBooks = aiData.books;
-                            if (aiData.analysis) insightText = aiData.analysis;
+                if (pageNum === 1) {
+                    if (recLoadingText) recLoadingText.textContent = `🤖 Trợ lý AI đang phân tích nhu cầu "${query}" và tìm sách hay nhất...`;
+                    const workersAiData = await fetchWorkersAiRecommendations(query);
+                    if (mySeq !== recRequestSeq) return;
+                    if (workersAiData && workersAiData.books && workersAiData.books.length > 0) {
+                        liveAiBooks = workersAiData.books;
+                        if (workersAiData.analysis) insightText = workersAiData.analysis;
+                    } else if (savedApiKey) {
+                        try {
+                            const aiData = await fetchLiveGeminiRecommendations(query, savedApiKey);
+                            if (aiData && aiData.books && aiData.books.length > 0) {
+                                liveAiBooks = aiData.books;
+                                if (aiData.analysis) insightText = aiData.analysis;
+                            }
+                        } catch (err) {
+                            console.warn('Live Gemini AI recommendation error:', err);
                         }
-                    } catch (err) {
-                        console.warn('Live Gemini AI recommendation error:', err);
                     }
                 }
 
@@ -9428,16 +9542,25 @@ Trả về duy nhất định dạng JSON thuần không có markdown code block
                     (b.title + ' ' + b.author + ' ' + (b.reason || '')).toLowerCase().includes(cleanQ)
                 );
 
-                // Fetch live books matching the user's prompt from Open Library
+                // Translate Vietnamese prompt for supplementary Open Library matches
+                let olQuery = cleanQ;
+                if (isVietnamese(cleanQ) || isKnownVietnameseTerm(cleanQ)) {
+                    try {
+                        const tr = await translateToEnglish(cleanQ);
+                        if (tr && tr.trim()) olQuery = tr.trim();
+                    } catch {}
+                }
+
                 const olMatched = await fetchOpenLibraryDiscovery(
-                    cleanQ,
-                    24,
+                    olQuery,
+                    18,
                     pageNum,
-                    'ai',
-                    '🤖 AI Tuyển Chọn',
-                    `Tác phẩm phù hợp với nhu cầu tìm kiếm: "${query}".`
+                    'openlibrary',
+                    '📖 Open Library',
+                    `Sách bổ sung từ thư viện mở liên quan tới: "${query}".`
                 );
 
+                if (mySeq !== recRequestSeq) return;
                 results = [...liveAiBooks, ...seedDb, ...olMatched];
 
                 if (!insightText) {
@@ -11897,7 +12020,9 @@ Trả về duy nhất định dạng JSON thuần không có markdown code block
             }
 
             // First time load
-            runRecommendationSearch('', 'all', 'all', 1, false);
+            if (!skipNextRecInitLoad) {
+                runRecommendationSearch('', 'all', 'all', 1, false);
+            }
         }
     }
 

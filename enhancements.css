@@ -1599,5 +1599,57 @@ body.compact-hero .search-box {
     .ebooks-r2-grid {
         grid-template-columns: 1fr;
     }
+    .hero-ai-pill {
+        padding: 5px 9px;
+        font-size: 0.72rem;
+    }
+    .hero-lib-btn {
+        padding: 7px 9px;
+        font-size: 0.74rem;
+    }
+    .search-box {
+        padding: 4px 4px 4px 8px !important;
+    }
 }
+
+/* Unified Hero Ask-AI Search Box */
+.search-box {
+    border-color: rgba(108, 92, 231, 0.42);
+}
+
+.hero-ai-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 11px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, rgba(108, 92, 231, 0.28), rgba(0, 206, 201, 0.22));
+    border: 1px solid rgba(108, 92, 231, 0.45);
+    color: var(--text-primary);
+    font-size: 0.78rem;
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.hero-lib-btn {
+    padding: 8px 11px;
+    margin-right: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: all 0.15s ease;
+}
+
+.hero-lib-btn:hover {
+    border-color: var(--accent);
+    color: var(--text-primary);
+}
+
 
