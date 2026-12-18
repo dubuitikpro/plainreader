@@ -1652,4 +1652,209 @@ body.compact-hero .search-box {
     color: var(--text-primary);
 }
 
+/* ==========================================================================
+   v31.0 — Multi-Layer 12-Sound Ambient Mixer + iPhone 14 Pro Max Containment
+   ========================================================================== */
+.ambient-presets-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.ambient-preset-btn {
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(108, 92, 231, 0.35);
+    background: rgba(108, 92, 231, 0.12);
+    color: var(--text-primary);
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.ambient-preset-btn:hover,
+.ambient-preset-btn.active {
+    background: rgba(0, 206, 201, 0.22);
+    border-color: #00cec9;
+    color: #00cec9;
+}
+
+.ambient-layer-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.035);
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+[data-theme="light"] .ambient-layer-card {
+    background: rgba(0, 0, 0, 0.025);
+}
+
+.ambient-layer-card.active {
+    border-color: #00cec9;
+    background: rgba(0, 206, 201, 0.12);
+}
+
+.ambient-layer-card .ambient-chip-btn {
+    padding: 2px 0;
+    border: none;
+    background: transparent !important;
+    font-size: 0.82rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+}
+
+.ambient-layer-slider {
+    width: 100%;
+    height: 4px;
+    accent-color: #00cec9;
+    display: none;
+    cursor: pointer;
+}
+
+.ambient-layer-card.active .ambient-layer-slider {
+    display: block;
+}
+
+.ambient-count-pill {
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(0, 206, 201, 0.15);
+    color: #00cec9;
+    border: 1px solid rgba(0, 206, 201, 0.35);
+}
+
+/* iPhone 14 Pro Max & Mobile Safari Audio Player + Modal Safeguards */
+@media (max-width: 959px) {
+    .mini-audio-player {
+        bottom: calc(70px + env(safe-area-inset-bottom)) !important;
+        left: 8px !important;
+        right: 8px !important;
+        width: auto !important;
+        max-width: calc(100vw - 16px) !important;
+        box-sizing: border-box !important;
+    }
+
+    .modal-overlay {
+        align-items: flex-start !important;
+        padding: max(12px, env(safe-area-inset-top)) 8px max(16px, env(safe-area-inset-bottom)) 8px !important;
+        overflow-y: auto !important;
+    }
+
+    .enhance-modal-card {
+        width: 100% !important;
+        max-width: calc(100vw - 16px) !important;
+        max-height: calc(100dvh - 28px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+        overflow-y: auto !important;
+        box-sizing: border-box !important;
+    }
+}
+
+@media (max-width: 860px) {
+    .audio-player-overlay {
+        align-items: flex-start !important;
+        justify-content: center !important;
+        padding: max(10px, env(safe-area-inset-top)) 6px max(16px, env(safe-area-inset-bottom)) 6px !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        box-sizing: border-box !important;
+    }
+
+    .audio-player-dialog {
+        width: 100% !important;
+        max-width: calc(100vw - 12px) !important;
+        min-width: 0 !important;
+        max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+        border-radius: 20px !important;
+        padding: 14px 12px !important;
+        box-sizing: border-box !important;
+    }
+
+    .player-top-bar,
+    .player-dialog-body,
+    .player-left-col,
+    .player-right-col,
+    .player-left-details,
+    .player-controls-card,
+    .player-controls-box,
+    .player-progress-wrap,
+    .player-progress-bar-wrap,
+    .player-main-controls,
+    .player-sub-controls,
+    .player-tabs-bar,
+    .audio-tracks-section,
+    .audio-tracks-list,
+    .audio-track-item {
+        min-width: 0 !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+    }
+
+    .player-top-bar {
+        flex-wrap: wrap !important;
+        row-gap: 6px !important;
+        column-gap: 6px !important;
+        align-items: center !important;
+    }
+
+    .player-top-actions {
+        flex-wrap: wrap !important;
+        justify-content: flex-end !important;
+        max-width: 100% !important;
+    }
+
+    .player-book-title,
+    .player-book-author {
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+        max-width: 100% !important;
+    }
+
+    .player-main-controls {
+        justify-content: center !important;
+        width: 100% !important;
+    }
+
+    .player-sub-controls {
+        justify-content: space-between !important;
+        flex-wrap: wrap !important;
+        width: 100% !important;
+    }
+
+    .audio-track-item {
+        display: flex !important;
+        align-items: center !important;
+        gap: 8px !important;
+        overflow: hidden !important;
+    }
+
+    .audio-track-item > span,
+    .audio-track-item > div {
+        min-width: 0;
+    }
+
+    .audio-track-item .track-title,
+    .audio-track-item .audio-track-title,
+    .audio-track-item .audio-track-name {
+        flex: 1 1 auto !important;
+        min-width: 0 !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+        white-space: nowrap !important;
+    }
+}
+
+
 

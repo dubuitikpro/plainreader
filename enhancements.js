@@ -37,13 +37,31 @@
     let lastTickTimestamp = 0;
     let flashbackOffset = 0;
 
-    // Web Audio API states
+    // Web Audio API states (Multi-Layer 12-Sound Mixer + Voice Boost)
     let ambientCtx = null;
     let ambientMasterGain = null;
-    let ambientNodes = [];
-    let activeAmbientType = null;
-    let ambientVolume = 0.25;
-    let ambientPianoTimer = null;
+    let ambientVolume = 0.35;
+    const activeAmbientLayers = new Map();
+    const AMBIENT_LABELS = {
+        brown: '🟫 Brown Noise',
+        pink: '🩷 Pink Noise',
+        rain: '🌧️ Mưa rơi',
+        fireplace: '🔥 Lò sưởi',
+        ocean: '🌊 Sóng biển',
+        cafe: '☕ Quán cà phê',
+        train: '🚆 Tàu hỏa đêm',
+        forest: '🌲 Gió rừng đêm',
+        piano: '🎹 Piano êm',
+        lofi: '🎧 Lo-Fi Chill',
+        zen: '🎋 Chuông Zen',
+        alpha: '🧠 Sóng Alpha 10Hz'
+    };
+    const AMBIENT_PRESETS = {
+        focus: { name: 'Tập trung đọc', layers: { brown: 0.55, piano: 0.45 } },
+        rainy: { name: 'Đêm mưa', layers: { rain: 0.55, piano: 0.5, fireplace: 0.3 } },
+        train: { name: 'Tàu đêm', layers: { train: 0.65, rain: 0.35 } },
+        sleep: { name: 'Trước ngủ', layers: { pink: 0.4, zen: 0.45, forest: 0.35 } }
+    };
 
     let voiceCtx = null;
     let voiceSourceNode = null;
@@ -246,20 +264,35 @@
 
                     <div class="enhance-section-card">
                         <div class="enhance-row-between">
-                            <strong>🌧️ Trộn Âm Thanh Nền Thư Giãn</strong>
-                            <button type="button" id="btnStopAmbient" class="enhance-switch-btn">Tắt nền</button>
+                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                <strong>🌧️ Trộn Âm Thanh Nền (Nhiều lớp)</strong>
+                                <span id="ambientActiveCount" class="ambient-count-pill">Đang tắt</span>
+                            </div>
+                            <button type="button" id="btnStopAmbient" class="enhance-switch-btn">Tắt hết</button>
+                        </div>
+                        <div class="ambient-presets-row">
+                            <button type="button" class="ambient-preset-btn" data-ambient-preset="focus">🎯 Tập trung đọc</button>
+                            <button type="button" class="ambient-preset-btn" data-ambient-preset="rainy">🌧️ Đêm mưa</button>
+                            <button type="button" class="ambient-preset-btn" data-ambient-preset="train">🚂 Tàu đêm</button>
+                            <button type="button" class="ambient-preset-btn" data-ambient-preset="sleep">😴 Trước ngủ</button>
                         </div>
                         <div class="ambient-chips-grid">
-                            <button type="button" class="ambient-chip-btn" data-ambient="rain">🌧️ Mưa rơi êm</button>
-                            <button type="button" class="ambient-chip-btn" data-ambient="fireplace">🔥 Lò sưởi ấm</button>
-                            <button type="button" class="ambient-chip-btn" data-ambient="ocean">🌊 Sóng biển đêm</button>
-                            <button type="button" class="ambient-chip-btn" data-ambient="cafe">☕ Quán cà phê</button>
-                            <button type="button" class="ambient-chip-btn" data-ambient="piano">🎹 Nhạc Piano êm</button>
-                            <button type="button" class="ambient-chip-btn" data-ambient="piano-rain">🌧️ Piano &amp; Mưa</button>
+                            <div class="ambient-layer-card" data-ambient-card="brown"><button type="button" class="ambient-chip-btn" data-ambient="brown">🟫 Brown Noise</button><input type="range" class="ambient-layer-slider" data-ambient-vol="brown" min="0.05" max="1" step="0.05" value="0.6"></div>
+                            <div class="ambient-layer-card" data-ambient-card="pink"><button type="button" class="ambient-chip-btn" data-ambient="pink">🩷 Pink Noise</button><input type="range" class="ambient-layer-slider" data-ambient-vol="pink" min="0.05" max="1" step="0.05" value="0.55"></div>
+                            <div class="ambient-layer-card" data-ambient-card="rain"><button type="button" class="ambient-chip-btn" data-ambient="rain">🌧️ Mưa rơi</button><input type="range" class="ambient-layer-slider" data-ambient-vol="rain" min="0.05" max="1" step="0.05" value="0.6"></div>
+                            <div class="ambient-layer-card" data-ambient-card="fireplace"><button type="button" class="ambient-chip-btn" data-ambient="fireplace">🔥 Lò sưởi</button><input type="range" class="ambient-layer-slider" data-ambient-vol="fireplace" min="0.05" max="1" step="0.05" value="0.6"></div>
+                            <div class="ambient-layer-card" data-ambient-card="ocean"><button type="button" class="ambient-chip-btn" data-ambient="ocean">🌊 Sóng biển</button><input type="range" class="ambient-layer-slider" data-ambient-vol="ocean" min="0.05" max="1" step="0.05" value="0.6"></div>
+                            <div class="ambient-layer-card" data-ambient-card="cafe"><button type="button" class="ambient-chip-btn" data-ambient="cafe">☕ Quán cà phê</button><input type="range" class="ambient-layer-slider" data-ambient-vol="cafe" min="0.05" max="1" step="0.05" value="0.55"></div>
+                            <div class="ambient-layer-card" data-ambient-card="train"><button type="button" class="ambient-chip-btn" data-ambient="train">🚆 Tàu hỏa đêm</button><input type="range" class="ambient-layer-slider" data-ambient-vol="train" min="0.05" max="1" step="0.05" value="0.65"></div>
+                            <div class="ambient-layer-card" data-ambient-card="forest"><button type="button" class="ambient-chip-btn" data-ambient="forest">🌲 Gió rừng đêm</button><input type="range" class="ambient-layer-slider" data-ambient-vol="forest" min="0.05" max="1" step="0.05" value="0.6"></div>
+                            <div class="ambient-layer-card" data-ambient-card="piano"><button type="button" class="ambient-chip-btn" data-ambient="piano">🎹 Piano êm</button><input type="range" class="ambient-layer-slider" data-ambient-vol="piano" min="0.05" max="1" step="0.05" value="0.65"></div>
+                            <div class="ambient-layer-card" data-ambient-card="lofi"><button type="button" class="ambient-chip-btn" data-ambient="lofi">🎧 Lo-Fi Chill</button><input type="range" class="ambient-layer-slider" data-ambient-vol="lofi" min="0.05" max="1" step="0.05" value="0.6"></div>
+                            <div class="ambient-layer-card" data-ambient-card="zen"><button type="button" class="ambient-chip-btn" data-ambient="zen">🎋 Chuông Zen</button><input type="range" class="ambient-layer-slider" data-ambient-vol="zen" min="0.05" max="1" step="0.05" value="0.55"></div>
+                            <div class="ambient-layer-card" data-ambient-card="alpha"><button type="button" class="ambient-chip-btn" data-ambient="alpha">🧠 Sóng Alpha 10Hz</button><input type="range" class="ambient-layer-slider" data-ambient-vol="alpha" min="0.05" max="1" step="0.05" value="0.5"></div>
                         </div>
                         <div class="enhance-row-between">
-                            <span style="font-size:0.8rem;color:var(--text-secondary);">Âm lượng tiếng nền:</span>
-                            <input type="range" id="ambientVolumeSlider" min="0" max="0.8" step="0.02" value="0.25" style="flex:1;max-width:220px;">
+                            <span style="font-size:0.8rem;color:var(--text-secondary);">Âm lượng tổng:</span>
+                            <input type="range" id="ambientVolumeSlider" min="0" max="1" step="0.02" value="0.35" style="flex:1;max-width:220px;">
                         </div>
                     </div>
 
@@ -426,242 +459,441 @@
     }
 
     // =========================================================================
-    // 5. Ambient Sound Mixer & Voice Boost & Smart Resume & Queue
+    // 5. Ambient Sound Mixer (Multi-Layer 12 Sounds) & Voice Boost & Smart Resume
     // =========================================================================
-    function createNoiseBuffer(ctx, seconds = 3) {
+    function createNoiseBuffer(ctx, seconds = 4, kind = 'brown') {
         const bufferSize = ctx.sampleRate * seconds;
         const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
         const data = buffer.getChannelData(0);
-        let lastOut = 0;
-        for (let i = 0; i < bufferSize; i++) {
-            const white = Math.random() * 2 - 1;
-            data[i] = (lastOut + 0.04 * white) / 1.04;
-            lastOut = data[i];
+        if (kind === 'pink') {
+            let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+            for (let i = 0; i < bufferSize; i++) {
+                const white = Math.random() * 2 - 1;
+                b0 = 0.99886 * b0 + white * 0.0555179;
+                b1 = 0.99332 * b1 + white * 0.0750759;
+                b2 = 0.96900 * b2 + white * 0.1538520;
+                b3 = 0.86650 * b3 + white * 0.3104856;
+                b4 = 0.55000 * b4 + white * 0.5329522;
+                b5 = -0.7616 * b5 - white * 0.0168980;
+                data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.08;
+                b6 = white * 0.115926;
+            }
+        } else {
+            let lastOut = 0;
+            const stepCoeff = kind === 'deep-brown' ? 0.02 : 0.04;
+            for (let i = 0; i < bufferSize; i++) {
+                const white = Math.random() * 2 - 1;
+                data[i] = (lastOut + stepCoeff * white) / (1 + stepCoeff);
+                lastOut = data[i];
+                if (kind === 'deep-brown') data[i] *= 1.8;
+            }
         }
         return buffer;
     }
 
-    function stopAmbientSound(quiet = false) {
-        if (ambientPianoTimer) {
-            clearInterval(ambientPianoTimer);
-            ambientPianoTimer = null;
+    function ensureAmbientContext() {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return null;
+        if (!ambientCtx) ambientCtx = new AudioCtx();
+        if (ambientCtx.state === 'suspended') ambientCtx.resume();
+        if (!ambientMasterGain) {
+            ambientMasterGain = ambientCtx.createGain();
+            ambientMasterGain.gain.value = ambientVolume;
+            ambientMasterGain.connect(ambientCtx.destination);
         }
-        ambientNodes.forEach((n) => {
+        return ambientCtx;
+    }
+
+    function syncAmbientUI() {
+        const countEl = document.getElementById('ambientActiveCount');
+        if (countEl) {
+            countEl.textContent = activeAmbientLayers.size > 0
+                ? `Đang trộn ${activeAmbientLayers.size} lớp`
+                : 'Đang tắt';
+        }
+        document.querySelectorAll('.ambient-layer-card[data-ambient-card]').forEach((card) => {
+            const type = card.dataset.ambientCard;
+            const layer = activeAmbientLayers.get(type);
+            card.classList.toggle('active', Boolean(layer));
+            const btn = card.querySelector('.ambient-chip-btn');
+            if (btn) btn.classList.toggle('active', Boolean(layer));
+            const slider = card.querySelector('.ambient-layer-slider');
+            if (slider && layer) slider.value = String(layer.level);
+        });
+    }
+
+    function stopAmbientLayer(type) {
+        const entry = activeAmbientLayers.get(type);
+        if (!entry) return;
+        activeAmbientLayers.delete(type);
+        (entry.timers || []).forEach((tid) => clearInterval(tid));
+        (entry.nodes || []).forEach((n) => {
             try { if (typeof n.stop === 'function') n.stop(); } catch (e) {}
             try { if (typeof n.disconnect === 'function') n.disconnect(); } catch (e) {}
         });
-        ambientNodes = [];
-        activeAmbientType = null;
-        document.querySelectorAll('.ambient-chip-btn').forEach(b => b.classList.remove('active'));
-        if (!quiet) toast('🔇 Đã tắt âm thanh nền');
+        try { entry.gainNode?.disconnect(); } catch (e) {}
     }
 
-    function startFeltPianoEngine(ctx, master) {
-        const pianoBus = ctx.createBiquadFilter();
-        pianoBus.type = 'lowpass';
-        pianoBus.frequency.value = 1850;
-        pianoBus.connect(master);
-
-        const delayL = ctx.createDelay(1.0);
-        delayL.delayTime.value = 0.38;
-        const delayR = ctx.createDelay(1.0);
-        delayR.delayTime.value = 0.57;
-        const fbFilter = ctx.createBiquadFilter();
-        fbFilter.type = 'lowpass';
-        fbFilter.frequency.value = 950;
-        const fbGain = ctx.createGain();
-        fbGain.gain.value = 0.26;
-        const wetGain = ctx.createGain();
-        wetGain.gain.value = 0.42;
-
-        pianoBus.connect(delayL);
-        delayL.connect(delayR);
-        delayR.connect(fbFilter);
-        fbFilter.connect(fbGain);
-        fbGain.connect(delayL);
-        fbFilter.connect(wetGain);
-        wetGain.connect(master);
-
-        ambientNodes.push(pianoBus, delayL, delayR, fbFilter, fbGain, wetGain);
-
-        const playPianoNote = (freq, startTime, dur, vel) => {
-            if (activeAmbientType !== 'piano' && activeAmbientType !== 'piano-rain') return;
-            try {
-                const osc1 = ctx.createOscillator();
-                const osc2 = ctx.createOscillator();
-                const oscHarm = ctx.createOscillator();
-                osc1.type = 'triangle';
-                osc1.frequency.setValueAtTime(freq, startTime);
-                osc2.type = 'sine';
-                osc2.frequency.setValueAtTime(freq * 1.0008, startTime);
-                oscHarm.type = 'sine';
-                oscHarm.frequency.setValueAtTime(freq * 2, startTime);
-                oscHarm.detune.setValueAtTime(1.5, startTime);
-
-                const noteFilter = ctx.createBiquadFilter();
-                noteFilter.type = 'lowpass';
-                noteFilter.frequency.setValueAtTime(1400, startTime);
-                noteFilter.frequency.exponentialRampToValueAtTime(420, startTime + Math.max(0.2, dur * 0.75));
-
-                const noteGain = ctx.createGain();
-                const peak = Math.max(0.01, Math.min(0.22, vel));
-                noteGain.gain.setValueAtTime(0.0001, startTime);
-                noteGain.gain.linearRampToValueAtTime(peak, startTime + 0.02);
-                noteGain.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
-
-                const harmGain = ctx.createGain();
-                harmGain.gain.value = 0.22;
-
-                osc1.connect(noteFilter);
-                osc2.connect(noteFilter);
-                oscHarm.connect(harmGain);
-                harmGain.connect(noteFilter);
-                noteFilter.connect(noteGain);
-                noteGain.connect(pianoBus);
-
-                osc1.start(startTime);
-                osc2.start(startTime);
-                oscHarm.start(startTime);
-                const endAt = startTime + dur + 0.1;
-                osc1.stop(endAt);
-                osc2.stop(endAt);
-                oscHarm.stop(endAt);
-                osc1.onended = () => {
-                    try {
-                        osc1.disconnect();
-                        osc2.disconnect();
-                        oscHarm.disconnect();
-                        harmGain.disconnect();
-                        noteFilter.disconnect();
-                        noteGain.disconnect();
-                    } catch (e) {}
-                };
-            } catch (e) {}
-        };
-
-        const progressions = [
-            [130.81, 196.00, 246.94, 293.66, 329.63], // Cmaj9
-            [110.00, 164.81, 246.94, 261.63, 329.63], // Am9
-            [174.61, 220.00, 261.63, 329.63, 392.00], // Fmaj7
-            [196.00, 246.94, 293.66, 329.63, 392.00], // G6
-            [146.83, 220.00, 261.63, 329.63, 392.00], // Dm9
-            [174.61, 220.00, 261.63, 329.63, 440.00], // Fmaj7 upper
-            [130.81, 196.00, 246.94, 329.63, 392.00], // Cmaj9 calm
-            [196.00, 261.63, 293.66, 329.63, 440.00]  // G6sus4
-        ];
-        const pentatonic = [523.25, 587.33, 659.25, 783.99, 880.00, 493.88];
-        let step = 0;
-
-        const scheduleMeasure = () => {
-            if (activeAmbientType !== 'piano' && activeAmbientType !== 'piano-rain') return;
-            const chord = progressions[step % progressions.length];
-            const now = ctx.currentTime + 0.05;
-            chord.forEach((freq, idx) => {
-                const offset = idx * 0.14 + (Math.random() * 0.03);
-                const vel = idx === 0 ? 0.16 : 0.11;
-                playPianoNote(freq, now + offset, 3.8, vel);
-            });
-            const m1 = pentatonic[(step * 3 + Math.floor(Math.random() * 2)) % pentatonic.length];
-            const m2 = pentatonic[(step * 5 + 1) % pentatonic.length];
-            playPianoNote(m1, now + 1.35, 2.4, 0.08);
-            if (step % 2 === 0 || Math.random() > 0.35) {
-                playPianoNote(m2, now + 2.65, 2.1, 0.075);
-            }
-            step++;
-        };
-
-        scheduleMeasure();
-        ambientPianoTimer = setInterval(scheduleMeasure, 4200);
+    function stopAmbientSound(quiet = false) {
+        Array.from(activeAmbientLayers.keys()).forEach((k) => stopAmbientLayer(k));
+        document.querySelectorAll('.ambient-preset-btn').forEach((b) => b.classList.remove('active'));
+        syncAmbientUI();
+        if (!quiet) toast('🔇 Đã tắt toàn bộ âm thanh nền');
     }
 
-    function startAmbientSound(type) {
-        if (activeAmbientType === type) {
-            stopAmbientSound();
-            return;
+    function createAmbientLayer(ctx, type, layerGain) {
+        const nodes = [];
+        const timers = [];
+
+        if (type === 'piano') {
+            const pianoBus = ctx.createBiquadFilter();
+            pianoBus.type = 'lowpass';
+            pianoBus.frequency.value = 1850;
+            pianoBus.connect(layerGain);
+
+            const delayL = ctx.createDelay(1.0);
+            delayL.delayTime.value = 0.38;
+            const delayR = ctx.createDelay(1.0);
+            delayR.delayTime.value = 0.57;
+            const fbFilter = ctx.createBiquadFilter();
+            fbFilter.type = 'lowpass';
+            fbFilter.frequency.value = 950;
+            const fbGain = ctx.createGain();
+            fbGain.gain.value = 0.26;
+            const wetGain = ctx.createGain();
+            wetGain.gain.value = 0.42;
+
+            pianoBus.connect(delayL);
+            delayL.connect(delayR);
+            delayR.connect(fbFilter);
+            fbFilter.connect(fbGain);
+            fbGain.connect(delayL);
+            fbFilter.connect(wetGain);
+            wetGain.connect(layerGain);
+            nodes.push(pianoBus, delayL, delayR, fbFilter, fbGain, wetGain);
+
+            const playNote = (freq, startTime, dur, vel) => {
+                if (!activeAmbientLayers.has('piano')) return;
+                try {
+                    const osc1 = ctx.createOscillator();
+                    const osc2 = ctx.createOscillator();
+                    const oscH = ctx.createOscillator();
+                    osc1.type = 'triangle';
+                    osc1.frequency.setValueAtTime(freq, startTime);
+                    osc2.type = 'sine';
+                    osc2.frequency.setValueAtTime(freq * 1.0008, startTime);
+                    oscH.type = 'sine';
+                    oscH.frequency.setValueAtTime(freq * 2, startTime);
+                    oscH.detune.setValueAtTime(1.5, startTime);
+
+                    const nf = ctx.createBiquadFilter();
+                    nf.type = 'lowpass';
+                    nf.frequency.setValueAtTime(1400, startTime);
+                    nf.frequency.exponentialRampToValueAtTime(420, startTime + Math.max(0.2, dur * 0.75));
+
+                    const ng = ctx.createGain();
+                    ng.gain.setValueAtTime(0.0001, startTime);
+                    ng.gain.linearRampToValueAtTime(Math.min(0.22, vel), startTime + 0.02);
+                    ng.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+
+                    const hg = ctx.createGain();
+                    hg.gain.value = 0.22;
+
+                    osc1.connect(nf);
+                    osc2.connect(nf);
+                    oscH.connect(hg);
+                    hg.connect(nf);
+                    nf.connect(ng);
+                    ng.connect(pianoBus);
+
+                    osc1.start(startTime);
+                    osc2.start(startTime);
+                    oscH.start(startTime);
+                    const endAt = startTime + dur + 0.1;
+                    osc1.stop(endAt);
+                    osc2.stop(endAt);
+                    oscH.stop(endAt);
+                    osc1.onended = () => {
+                        try { osc1.disconnect(); osc2.disconnect(); oscH.disconnect(); hg.disconnect(); nf.disconnect(); ng.disconnect(); } catch (e) {}
+                    };
+                } catch (e) {}
+            };
+
+            const chords = [
+                [130.81, 196.00, 246.94, 293.66, 329.63],
+                [110.00, 164.81, 246.94, 261.63, 329.63],
+                [174.61, 220.00, 261.63, 329.63, 392.00],
+                [196.00, 246.94, 293.66, 329.63, 392.00],
+                [146.83, 220.00, 261.63, 329.63, 392.00],
+                [174.61, 220.00, 261.63, 329.63, 440.00]
+            ];
+            const pent = [523.25, 587.33, 659.25, 783.99, 880.00, 493.88];
+            let step = 0;
+            const runMeasure = () => {
+                if (!activeAmbientLayers.has('piano')) return;
+                const chord = chords[step % chords.length];
+                const now = ctx.currentTime + 0.05;
+                chord.forEach((f, idx) => playNote(f, now + idx * 0.14 + Math.random() * 0.02, 3.8, idx === 0 ? 0.16 : 0.11));
+                playNote(pent[(step * 3) % pent.length], now + 1.35, 2.3, 0.08);
+                if (step % 2 === 0) playNote(pent[(step * 5 + 2) % pent.length], now + 2.65, 2.1, 0.075);
+                step++;
+            };
+            runMeasure();
+            timers.push(setInterval(runMeasure, 4200));
+            return { nodes, timers };
         }
-        stopAmbientSound(true);
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) {
+
+        if (type === 'lofi') {
+            const bus = ctx.createBiquadFilter();
+            bus.type = 'lowpass';
+            bus.frequency.value = 1350;
+            bus.connect(layerGain);
+
+            const crackle = ctx.createBufferSource();
+            crackle.buffer = createNoiseBuffer(ctx, 3, 'pink');
+            crackle.loop = true;
+            const cf = ctx.createBiquadFilter();
+            cf.type = 'highpass';
+            cf.frequency.value = 2200;
+            const cg = ctx.createGain();
+            cg.gain.value = 0.09;
+            crackle.connect(cf);
+            cf.connect(cg);
+            cg.connect(layerGain);
+            crackle.start();
+            nodes.push(bus, crackle, cf, cg);
+
+            const lofiChords = [
+                [174.61, 220.00, 261.63, 329.63],
+                [164.81, 196.00, 246.94, 293.66],
+                [146.83, 174.61, 220.00, 261.63],
+                [130.81, 164.81, 196.00, 246.94]
+            ];
+            let bar = 0;
+            const playLofiBar = () => {
+                if (!activeAmbientLayers.has('lofi')) return;
+                const chord = lofiChords[bar % lofiChords.length];
+                const t = ctx.currentTime + 0.05;
+                chord.forEach((f, i) => {
+                    const o = ctx.createOscillator();
+                    o.type = i === 0 ? 'triangle' : 'sine';
+                    o.frequency.setValueAtTime(f, t);
+                    o.detune.setValueAtTime((Math.random() - 0.5) * 8, t);
+                    const g = ctx.createGain();
+                    g.gain.setValueAtTime(0.0001, t);
+                    g.gain.linearRampToValueAtTime(0.08, t + 0.08);
+                    g.gain.exponentialRampToValueAtTime(0.0001, t + 3.4);
+                    o.connect(g);
+                    g.connect(bus);
+                    o.start(t);
+                    o.stop(t + 3.5);
+                });
+                bar++;
+            };
+            playLofiBar();
+            timers.push(setInterval(playLofiBar, 3600));
+            return { nodes, timers };
+        }
+
+        if (type === 'zen') {
+            const masterZen = ctx.createBiquadFilter();
+            masterZen.type = 'lowpass';
+            masterZen.frequency.value = 1600;
+            masterZen.connect(layerGain);
+            nodes.push(masterZen);
+
+            const roots = [216, 256, 192, 288];
+            let z = 0;
+            const strikeBowl = () => {
+                if (!activeAmbientLayers.has('zen')) return;
+                const f0 = roots[z % roots.length];
+                const now = ctx.currentTime + 0.05;
+                [1, 2, 2.756].forEach((mult, idx) => {
+                    const o = ctx.createOscillator();
+                    o.type = 'sine';
+                    o.frequency.setValueAtTime(f0 * mult, now);
+                    const g = ctx.createGain();
+                    const amp = idx === 0 ? 0.14 : (idx === 1 ? 0.06 : 0.025);
+                    g.gain.setValueAtTime(0.0001, now);
+                    g.gain.linearRampToValueAtTime(amp, now + 0.45);
+                    g.gain.exponentialRampToValueAtTime(0.0001, now + 6.4);
+                    o.connect(g);
+                    g.connect(masterZen);
+                    o.start(now);
+                    o.stop(now + 6.5);
+                });
+                z++;
+            };
+            strikeBowl();
+            timers.push(setInterval(strikeBowl, 6800));
+            return { nodes, timers };
+        }
+
+        if (type === 'alpha') {
+            const merger = ctx.createChannelMerger(2);
+            const oscL = ctx.createOscillator();
+            const oscR = ctx.createOscillator();
+            oscL.type = 'sine';
+            oscR.type = 'sine';
+            oscL.frequency.value = 200;
+            oscR.frequency.value = 210;
+            const ag = ctx.createGain();
+            ag.gain.value = 0.14;
+            oscL.connect(merger, 0, 0);
+            oscR.connect(merger, 0, 1);
+            merger.connect(ag);
+            ag.connect(layerGain);
+            oscL.start();
+            oscR.start();
+            nodes.push(oscL, oscR, merger, ag);
+            return { nodes, timers };
+        }
+
+        const bufKind = type === 'brown' ? 'deep-brown' : (type === 'pink' ? 'pink' : 'brown');
+        const src = ctx.createBufferSource();
+        src.buffer = createNoiseBuffer(ctx, 4, bufKind);
+        src.loop = true;
+
+        const filter = ctx.createBiquadFilter();
+        if (type === 'brown') {
+            filter.type = 'lowpass';
+            filter.frequency.value = 260;
+        } else if (type === 'pink') {
+            filter.type = 'lowpass';
+            filter.frequency.value = 1800;
+        } else if (type === 'rain') {
+            filter.type = 'bandpass';
+            filter.frequency.value = 1200;
+            filter.Q.value = 0.6;
+        } else if (type === 'fireplace') {
+            filter.type = 'lowpass';
+            filter.frequency.value = 420;
+            const lfo = ctx.createOscillator();
+            const lg = ctx.createGain();
+            lfo.frequency.value = 1.6;
+            lg.gain.value = 110;
+            lfo.connect(lg);
+            lg.connect(filter.frequency);
+            lfo.start();
+            nodes.push(lfo, lg);
+        } else if (type === 'ocean') {
+            filter.type = 'lowpass';
+            filter.frequency.value = 650;
+            const lfo = ctx.createOscillator();
+            const lfoGain = ctx.createGain();
+            lfo.frequency.value = 0.14;
+            lfoGain.gain.value = 260;
+            lfo.connect(lfoGain);
+            lfoGain.connect(filter.frequency);
+            lfo.start();
+            nodes.push(lfo, lfoGain);
+        } else if (type === 'train') {
+            filter.type = 'lowpass';
+            filter.frequency.value = 180;
+            const playClack = () => {
+                if (!activeAmbientLayers.has('train')) return;
+                const t = ctx.currentTime + 0.03;
+                [0, 0.22].forEach((off) => {
+                    const o = ctx.createOscillator();
+                    o.type = 'triangle';
+                    o.frequency.setValueAtTime(72, t + off);
+                    o.frequency.exponentialRampToValueAtTime(38, t + off + 0.09);
+                    const g = ctx.createGain();
+                    g.gain.setValueAtTime(0.0001, t + off);
+                    g.gain.linearRampToValueAtTime(0.08, t + off + 0.015);
+                    g.gain.exponentialRampToValueAtTime(0.0001, t + off + 0.11);
+                    o.connect(g);
+                    g.connect(layerGain);
+                    o.start(t + off);
+                    o.stop(t + off + 0.12);
+                });
+            };
+            playClack();
+            timers.push(setInterval(playClack, 1450));
+        } else if (type === 'forest') {
+            filter.type = 'bandpass';
+            filter.frequency.value = 520;
+            filter.Q.value = 1.4;
+            const lfo = ctx.createOscillator();
+            const lg = ctx.createGain();
+            lfo.frequency.value = 0.08;
+            lg.gain.value = 220;
+            lfo.connect(lg);
+            lg.connect(filter.frequency);
+            lfo.start();
+            nodes.push(lfo, lg);
+        } else {
+            // cafe
+            filter.type = 'bandpass';
+            filter.frequency.value = 720;
+            filter.Q.value = 0.9;
+        }
+
+        src.connect(filter);
+        filter.connect(layerGain);
+        src.start();
+        nodes.push(src, filter);
+        return { nodes, timers };
+    }
+
+    function startAmbientLayer(type, customLevel = null) {
+        const ctx = ensureAmbientContext();
+        if (!ctx) {
             toast('Trình duyệt không hỗ trợ bộ trộn âm thanh nền');
             return;
         }
-        if (!ambientCtx) ambientCtx = new AudioCtx();
-        if (ambientCtx.state === 'suspended') ambientCtx.resume();
-
-        const master = ambientCtx.createGain();
-        master.gain.value = ambientVolume;
-        master.connect(ambientCtx.destination);
-        ambientMasterGain = master;
-        activeAmbientType = type;
-
-        if (type === 'piano' || type === 'piano-rain') {
-            startFeltPianoEngine(ambientCtx, master);
-            if (type === 'piano-rain') {
-                const src = ambientCtx.createBufferSource();
-                src.buffer = createNoiseBuffer(ambientCtx, 4);
-                src.loop = true;
-                const rainFilter = ambientCtx.createBiquadFilter();
-                rainFilter.type = 'bandpass';
-                rainFilter.frequency.value = 1200;
-                rainFilter.Q.value = 0.6;
-                const rainSub = ambientCtx.createGain();
-                rainSub.gain.value = 0.38;
-                src.connect(rainFilter);
-                rainFilter.connect(rainSub);
-                rainSub.connect(master);
-                src.start();
-                ambientNodes.push(src, rainFilter, rainSub);
+        if (activeAmbientLayers.has(type)) {
+            if (typeof customLevel === 'number') {
+                const entry = activeAmbientLayers.get(type);
+                entry.level = customLevel;
+                if (entry.gainNode) entry.gainNode.gain.value = customLevel;
+                syncAmbientUI();
             }
-            ambientNodes.push(master);
-        } else {
-            const src = ambientCtx.createBufferSource();
-            src.buffer = createNoiseBuffer(ambientCtx, 4);
-            src.loop = true;
-
-            const filter = ambientCtx.createBiquadFilter();
-            if (type === 'rain') {
-                filter.type = 'bandpass';
-                filter.frequency.value = 1200;
-                filter.Q.value = 0.6;
-            } else if (type === 'fireplace') {
-                filter.type = 'lowpass';
-                filter.frequency.value = 420;
-            } else if (type === 'ocean') {
-                filter.type = 'lowpass';
-                filter.frequency.value = 650;
-                const lfo = ambientCtx.createOscillator();
-                const lfoGain = ambientCtx.createGain();
-                lfo.frequency.value = 0.14;
-                lfoGain.gain.value = 260;
-                lfo.connect(lfoGain);
-                lfoGain.connect(filter.frequency);
-                lfo.start();
-                ambientNodes.push(lfo, lfoGain);
-            } else {
-                // cafe
-                filter.type = 'bandpass';
-                filter.frequency.value = 720;
-                filter.Q.value = 0.9;
-            }
-
-            src.connect(filter);
-            filter.connect(master);
-            src.start();
-            ambientNodes.push(src, filter, master);
+            return;
         }
+        const slider = document.querySelector(`.ambient-layer-slider[data-ambient-vol="${type}"]`);
+        const level = typeof customLevel === 'number'
+            ? customLevel
+            : (slider ? parseFloat(slider.value) || 0.6 : 0.6);
 
-        document.querySelectorAll('.ambient-chip-btn').forEach(btn => {
-            btn.classList.toggle('active', btn.dataset.ambient === type);
+        const layerGain = ctx.createGain();
+        layerGain.gain.value = level;
+        layerGain.connect(ambientMasterGain);
+
+        const built = createAmbientLayer(ctx, type, layerGain);
+        activeAmbientLayers.set(type, {
+            type,
+            gainNode: layerGain,
+            nodes: built.nodes || [],
+            timers: built.timers || [],
+            level
         });
-        const names = {
-            rain: 'Mưa rơi',
-            fireplace: 'Lò sưởi',
-            ocean: 'Sóng biển',
-            cafe: 'Quán cà phê',
-            piano: 'Nhạc Piano êm',
-            'piano-rain': 'Piano & Mưa rơi'
-        };
-        toast(`🎶 Đang trộn tiếng nền: ${names[type] || type}`);
+        syncAmbientUI();
+    }
+
+    function startAmbientSound(type) {
+        document.querySelectorAll('.ambient-preset-btn').forEach((b) => b.classList.remove('active'));
+        if (activeAmbientLayers.has(type)) {
+            stopAmbientLayer(type);
+            syncAmbientUI();
+            toast(`🔇 Đã tắt lớp ${AMBIENT_LABELS[type] || type}`);
+            return;
+        }
+        startAmbientLayer(type);
+        toast(`🎶 Đã bật thêm ${AMBIENT_LABELS[type] || type}`);
+    }
+
+    function applyAmbientPreset(presetKey) {
+        const preset = AMBIENT_PRESETS[presetKey];
+        if (!preset) return;
+        stopAmbientSound(true);
+        Object.entries(preset.layers).forEach(([type, level]) => {
+            startAmbientLayer(type, level);
+        });
+        document.querySelectorAll('.ambient-preset-btn').forEach((b) => {
+            b.classList.toggle('active', b.dataset.ambientPreset === presetKey);
+        });
+        toast(`✨ Đã bật preset "${preset.name}"`);
     }
 
     async function probeAudioCorsSupport(url) {
@@ -865,6 +1097,20 @@
 
         document.querySelectorAll('.ambient-chip-btn').forEach(btn => {
             btn.addEventListener('click', () => startAmbientSound(btn.dataset.ambient));
+        });
+        document.querySelectorAll('.ambient-preset-btn').forEach(btn => {
+            btn.addEventListener('click', () => applyAmbientPreset(btn.dataset.ambientPreset));
+        });
+        document.querySelectorAll('.ambient-layer-slider').forEach(slider => {
+            slider.addEventListener('input', (e) => {
+                const type = slider.dataset.ambientVol;
+                const level = parseFloat(e.target.value) || 0.1;
+                const entry = activeAmbientLayers.get(type);
+                if (entry) {
+                    entry.level = level;
+                    if (entry.gainNode) entry.gainNode.gain.value = level;
+                }
+            });
         });
         document.getElementById('btnStopAmbient')?.addEventListener('click', () => stopAmbientSound());
         document.getElementById('ambientVolumeSlider')?.addEventListener('input', (e) => {
