@@ -43,6 +43,7 @@
     let ambientNodes = [];
     let activeAmbientType = null;
     let ambientVolume = 0.25;
+    let ambientPianoTimer = null;
 
     let voiceCtx = null;
     let voiceSourceNode = null;
@@ -253,6 +254,8 @@
                             <button type="button" class="ambient-chip-btn" data-ambient="fireplace">🔥 Lò sưởi ấm</button>
                             <button type="button" class="ambient-chip-btn" data-ambient="ocean">🌊 Sóng biển đêm</button>
                             <button type="button" class="ambient-chip-btn" data-ambient="cafe">☕ Quán cà phê</button>
+                            <button type="button" class="ambient-chip-btn" data-ambient="piano">🎹 Nhạc Piano êm</button>
+                            <button type="button" class="ambient-chip-btn" data-ambient="piano-rain">🌧️ Piano &amp; Mưa</button>
                         </div>
                         <div class="enhance-row-between">
                             <span style="font-size:0.8rem;color:var(--text-secondary);">Âm lượng tiếng nền:</span>
@@ -439,6 +442,10 @@
     }
 
     function stopAmbientSound(quiet = false) {
+        if (ambientPianoTimer) {
+            clearInterval(ambientPianoTimer);
+            ambientPianoTimer = null;
+        }
         ambientNodes.forEach((n) => {
             try { if (typeof n.stop === 'function') n.stop(); } catch (e) {}
             try { if (typeof n.disconnect === 'function') n.disconnect(); } catch (e) {}
@@ -447,6 +454,124 @@
         activeAmbientType = null;
         document.querySelectorAll('.ambient-chip-btn').forEach(b => b.classList.remove('active'));
         if (!quiet) toast('🔇 Đã tắt âm thanh nền');
+    }
+
+    function startFeltPianoEngine(ctx, master) {
+        const pianoBus = ctx.createBiquadFilter();
+        pianoBus.type = 'lowpass';
+        pianoBus.frequency.value = 1850;
+        pianoBus.connect(master);
+
+        const delayL = ctx.createDelay(1.0);
+        delayL.delayTime.value = 0.38;
+        const delayR = ctx.createDelay(1.0);
+        delayR.delayTime.value = 0.57;
+        const fbFilter = ctx.createBiquadFilter();
+        fbFilter.type = 'lowpass';
+        fbFilter.frequency.value = 950;
+        const fbGain = ctx.createGain();
+        fbGain.gain.value = 0.26;
+        const wetGain = ctx.createGain();
+        wetGain.gain.value = 0.42;
+
+        pianoBus.connect(delayL);
+        delayL.connect(delayR);
+        delayR.connect(fbFilter);
+        fbFilter.connect(fbGain);
+        fbGain.connect(delayL);
+        fbFilter.connect(wetGain);
+        wetGain.connect(master);
+
+        ambientNodes.push(pianoBus, delayL, delayR, fbFilter, fbGain, wetGain);
+
+        const playPianoNote = (freq, startTime, dur, vel) => {
+            if (activeAmbientType !== 'piano' && activeAmbientType !== 'piano-rain') return;
+            try {
+                const osc1 = ctx.createOscillator();
+                const osc2 = ctx.createOscillator();
+                const oscHarm = ctx.createOscillator();
+                osc1.type = 'triangle';
+                osc1.frequency.setValueAtTime(freq, startTime);
+                osc2.type = 'sine';
+                osc2.frequency.setValueAtTime(freq * 1.0008, startTime);
+                oscHarm.type = 'sine';
+                oscHarm.frequency.setValueAtTime(freq * 2, startTime);
+                oscHarm.detune.setValueAtTime(1.5, startTime);
+
+                const noteFilter = ctx.createBiquadFilter();
+                noteFilter.type = 'lowpass';
+                noteFilter.frequency.setValueAtTime(1400, startTime);
+                noteFilter.frequency.exponentialRampToValueAtTime(420, startTime + Math.max(0.2, dur * 0.75));
+
+                const noteGain = ctx.createGain();
+                const peak = Math.max(0.01, Math.min(0.22, vel));
+                noteGain.gain.setValueAtTime(0.0001, startTime);
+                noteGain.gain.linearRampToValueAtTime(peak, startTime + 0.02);
+                noteGain.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+
+                const harmGain = ctx.createGain();
+                harmGain.gain.value = 0.22;
+
+                osc1.connect(noteFilter);
+                osc2.connect(noteFilter);
+                oscHarm.connect(harmGain);
+                harmGain.connect(noteFilter);
+                noteFilter.connect(noteGain);
+                noteGain.connect(pianoBus);
+
+                osc1.start(startTime);
+                osc2.start(startTime);
+                oscHarm.start(startTime);
+                const endAt = startTime + dur + 0.1;
+                osc1.stop(endAt);
+                osc2.stop(endAt);
+                oscHarm.stop(endAt);
+                osc1.onended = () => {
+                    try {
+                        osc1.disconnect();
+                        osc2.disconnect();
+                        oscHarm.disconnect();
+                        harmGain.disconnect();
+                        noteFilter.disconnect();
+                        noteGain.disconnect();
+                    } catch (e) {}
+                };
+            } catch (e) {}
+        };
+
+        const progressions = [
+            [130.81, 196.00, 246.94, 293.66, 329.63], // Cmaj9
+            [110.00, 164.81, 246.94, 261.63, 329.63], // Am9
+            [174.61, 220.00, 261.63, 329.63, 392.00], // Fmaj7
+            [196.00, 246.94, 293.66, 329.63, 392.00], // G6
+            [146.83, 220.00, 261.63, 329.63, 392.00], // Dm9
+            [174.61, 220.00, 261.63, 329.63, 440.00], // Fmaj7 upper
+            [130.81, 196.00, 246.94, 329.63, 392.00], // Cmaj9 calm
+            [196.00, 261.63, 293.66, 329.63, 440.00]  // G6sus4
+        ];
+        const pentatonic = [523.25, 587.33, 659.25, 783.99, 880.00, 493.88];
+        let step = 0;
+
+        const scheduleMeasure = () => {
+            if (activeAmbientType !== 'piano' && activeAmbientType !== 'piano-rain') return;
+            const chord = progressions[step % progressions.length];
+            const now = ctx.currentTime + 0.05;
+            chord.forEach((freq, idx) => {
+                const offset = idx * 0.14 + (Math.random() * 0.03);
+                const vel = idx === 0 ? 0.16 : 0.11;
+                playPianoNote(freq, now + offset, 3.8, vel);
+            });
+            const m1 = pentatonic[(step * 3 + Math.floor(Math.random() * 2)) % pentatonic.length];
+            const m2 = pentatonic[(step * 5 + 1) % pentatonic.length];
+            playPianoNote(m1, now + 1.35, 2.4, 0.08);
+            if (step % 2 === 0 || Math.random() > 0.35) {
+                playPianoNote(m2, now + 2.65, 2.1, 0.075);
+            }
+            step++;
+        };
+
+        scheduleMeasure();
+        ambientPianoTimer = setInterval(scheduleMeasure, 4200);
     }
 
     function startAmbientSound(type) {
@@ -467,47 +592,75 @@
         master.gain.value = ambientVolume;
         master.connect(ambientCtx.destination);
         ambientMasterGain = master;
-
-        const src = ambientCtx.createBufferSource();
-        src.buffer = createNoiseBuffer(ambientCtx, 4);
-        src.loop = true;
-
-        const filter = ambientCtx.createBiquadFilter();
-        if (type === 'rain') {
-            filter.type = 'bandpass';
-            filter.frequency.value = 1200;
-            filter.Q.value = 0.6;
-        } else if (type === 'fireplace') {
-            filter.type = 'lowpass';
-            filter.frequency.value = 420;
-        } else if (type === 'ocean') {
-            filter.type = 'lowpass';
-            filter.frequency.value = 650;
-            const lfo = ambientCtx.createOscillator();
-            const lfoGain = ambientCtx.createGain();
-            lfo.frequency.value = 0.14;
-            lfoGain.gain.value = 260;
-            lfo.connect(lfoGain);
-            lfoGain.connect(filter.frequency);
-            lfo.start();
-            ambientNodes.push(lfo, lfoGain);
-        } else {
-            // cafe
-            filter.type = 'bandpass';
-            filter.frequency.value = 720;
-            filter.Q.value = 0.9;
-        }
-
-        src.connect(filter);
-        filter.connect(master);
-        src.start();
-        ambientNodes.push(src, filter, master);
         activeAmbientType = type;
+
+        if (type === 'piano' || type === 'piano-rain') {
+            startFeltPianoEngine(ambientCtx, master);
+            if (type === 'piano-rain') {
+                const src = ambientCtx.createBufferSource();
+                src.buffer = createNoiseBuffer(ambientCtx, 4);
+                src.loop = true;
+                const rainFilter = ambientCtx.createBiquadFilter();
+                rainFilter.type = 'bandpass';
+                rainFilter.frequency.value = 1200;
+                rainFilter.Q.value = 0.6;
+                const rainSub = ambientCtx.createGain();
+                rainSub.gain.value = 0.38;
+                src.connect(rainFilter);
+                rainFilter.connect(rainSub);
+                rainSub.connect(master);
+                src.start();
+                ambientNodes.push(src, rainFilter, rainSub);
+            }
+            ambientNodes.push(master);
+        } else {
+            const src = ambientCtx.createBufferSource();
+            src.buffer = createNoiseBuffer(ambientCtx, 4);
+            src.loop = true;
+
+            const filter = ambientCtx.createBiquadFilter();
+            if (type === 'rain') {
+                filter.type = 'bandpass';
+                filter.frequency.value = 1200;
+                filter.Q.value = 0.6;
+            } else if (type === 'fireplace') {
+                filter.type = 'lowpass';
+                filter.frequency.value = 420;
+            } else if (type === 'ocean') {
+                filter.type = 'lowpass';
+                filter.frequency.value = 650;
+                const lfo = ambientCtx.createOscillator();
+                const lfoGain = ambientCtx.createGain();
+                lfo.frequency.value = 0.14;
+                lfoGain.gain.value = 260;
+                lfo.connect(lfoGain);
+                lfoGain.connect(filter.frequency);
+                lfo.start();
+                ambientNodes.push(lfo, lfoGain);
+            } else {
+                // cafe
+                filter.type = 'bandpass';
+                filter.frequency.value = 720;
+                filter.Q.value = 0.9;
+            }
+
+            src.connect(filter);
+            filter.connect(master);
+            src.start();
+            ambientNodes.push(src, filter, master);
+        }
 
         document.querySelectorAll('.ambient-chip-btn').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.ambient === type);
         });
-        const names = { rain: 'Mưa rơi', fireplace: 'Lò sưởi', ocean: 'Sóng biển', cafe: 'Quán cà phê' };
+        const names = {
+            rain: 'Mưa rơi',
+            fireplace: 'Lò sưởi',
+            ocean: 'Sóng biển',
+            cafe: 'Quán cà phê',
+            piano: 'Nhạc Piano êm',
+            'piano-rain': 'Piano & Mưa rơi'
+        };
         toast(`🎶 Đang trộn tiếng nền: ${names[type] || type}`);
     }
 
