@@ -2396,14 +2396,17 @@
         }
 
         // Update tab content
+        const contentEbooks = document.getElementById('contentEbooks');
         const contentNotesHub = document.getElementById('contentNotesHub');
         const contentStats = document.getElementById('contentStats');
-        [contentExplore, contentWishlist, contentFinished, contentAudio, contentHistory, contentRecommend, contentNotesHub, contentStats].forEach(c => {
+        [contentExplore, contentWishlist, contentFinished, contentAudio, contentHistory, contentEbooks, contentRecommend, contentNotesHub, contentStats].forEach(c => {
             if (c) c.classList.remove('active');
         });
 
         if (tabName === 'explore') {
             contentExplore.classList.add('active');
+        } else if (tabName === 'ebooks') {
+            if (contentEbooks) contentEbooks.classList.add('active');
         } else if (tabName === 'wishlist') {
             contentWishlist.classList.add('active');
             renderWishlist();

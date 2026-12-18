@@ -19,7 +19,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <link rel="stylesheet" href="style.css?v=27.0">
+    <link rel="stylesheet" href="style.css?v=28.0">
     <script>
         (function() {
             try {
@@ -230,6 +230,9 @@
                 <button type="button" id="btnToggleViewMode" class="tts-btn" title="Chuyển chế độ hiển thị Từng chương (nhẹ cho iPhone) hoặc Toàn bộ">
                     📖 Từng chương
                 </button>
+                <button type="button" id="btnOpenReaderAi" class="tts-btn" title="Tóm tắt & Hỏi đáp AI về chương đang đọc">
+                    🤖 Hỏi AI
+                </button>
                 <button type="button" id="btnHighlightSelection" class="tts-btn" title="Lưu đoạn văn vừa bôi đen vào Kho Ghi Chú">
                     ✨ Lưu Highlight
                 </button>
@@ -239,6 +242,22 @@
             </div>
         </div>
         <div id="readerHighlightsDrawer" class="reader-highlights-drawer" style="display:none;"></div>
+        <section id="readerAiDrawer" class="reader-ai-drawer" style="display:none;">
+            <div class="reader-ai-header">
+                <strong>🤖 Trợ Lý Đọc Sách AI (Cloudflare Workers AI)</strong>
+                <button type="button" id="btnCloseReaderAi" class="tts-btn" aria-label="Đóng">✕</button>
+            </div>
+            <div class="reader-ai-presets">
+                <button type="button" id="btnAiSummary" class="tts-btn">📝 Tóm tắt chương</button>
+                <button type="button" id="btnAiExplain" class="tts-btn">💡 Giải thích khái niệm</button>
+                <button type="button" id="btnAiTakeaways" class="tts-btn">🎯 Bài học rút ra</button>
+            </div>
+            <form id="readerAiForm" class="reader-ai-form">
+                <input type="text" id="readerAiInput" placeholder="Hỏi bất kỳ điều gì về chương đang đọc..." autocomplete="off">
+                <button type="submit" id="btnReaderAiAsk" class="tts-btn primary">Hỏi AI</button>
+            </form>
+            <div id="readerAiOutput" class="reader-ai-output">Chọn 1 nút bên trên hoặc nhập câu hỏi để AI tóm tắt / giải thích chương bạn đang đọc.</div>
+        </section>
         <div id="chapterNavTop" class="chapter-nav-bar" style="display:none;"></div>
         <article id="readerContent" class="reader-content">
             <!-- Text content will be inserted here -->
@@ -273,6 +292,8 @@
                         <option value="unread">🆕 Chưa đọc</option>
                         <option value="reading">📖 Đang đọc</option>
                         <option value="finished">✅ Đã xong</option>
+                        <option value="rereading">🔁 Đọc lại</option>
+                        <option value="dnf">⏸ Tạm dừng (DNF)</option>
                     </select>
                 </div>
                 <div class="book-edit-field">
@@ -300,7 +321,7 @@
     <!-- Libraries -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="sync.js?v=27.0"></script>
-    <script src="app.js?v=27.0"></script>
+    <script src="sync.js?v=28.0"></script>
+    <script src="app.js?v=28.0"></script>
 </body>
 </html>

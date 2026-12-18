@@ -18,10 +18,20 @@
     const STORAGE_AUDIO_NOTES = 'plainreader-audio-notes';
     const STORAGE_FINISHED = 'plainreader-finished';
     const STORAGE_THEME = 'plainreader-theme';
+    const STORAGE_SRS_STATE = 'plainreader-srs-state';
+    const STORAGE_BOOK_AUDIO_LINKS = 'plainreader-book-audio-links';
+    const STORAGE_SYNC_PIN = 'plainreader-sync-pin';
+    const BOOKS_API_BASE = 'https://plainreader-sync.dinoleeht2m.workers.dev/books';
 
     let activeTagFilter = 'all';
     let notesHubFilter = 'all';
     let notesHubSearch = '';
+    let notesFlashcardOpen = false;
+    let cachedCloudR2Books = [];
+    let cachedCloudR2Bytes = 0;
+    let cachedCloudR2Max = 9 * 1024 * 1024 * 1024;
+    let r2TabFilterStatus = 'all';
+    let r2TabSearch = '';
     let wakeLockSentinel = null;
     let listeningSecondsBuffer = 0;
     let lastTickTimestamp = 0;
@@ -1099,30 +1109,135 @@
         countEl.style.display = count > 0 ? 'inline-flex' : 'none';
     }
 
+    function getSrsNoteKey(entry) {
+        const raw = `${entry.kind || ''}|${entry.bookTitle || ''}|${(entry.text || '').slice(0, 80)}`;
+        let h = 0;
+        for (let i = 0; i < raw.length; i++) h = ((h << 5) - h + raw.charCodeAt(i)) | 0;
+        return 'srs_' + Math.abs(h).toString(36);
+    }
+
+    function getDueSrsQueue(allNotes) {
+        const srsMap = loadJSON(STORAGE_SRS_STATE, {});
+        const now = Date.now();
+        const due = [];
+        allNotes.forEach((n) => {
+            const key = getSrsNoteKey(n);
+            const rec = srsMap[key];
+            if (!rec || !rec.dueAt || rec.dueAt <= now) {
+                due.push({ entry: n, key, rec: rec || { intervalDays: 0, reps: 0 } });
+            }
+        });
+        return { due, srsMap };
+    }
+
+    function reviewSrsCard(key, quality) {
+        const srsMap = loadJSON(STORAGE_SRS_STATE, {});
+        const cur = srsMap[key] || { intervalDays: 0, reps: 0 };
+        let nextDays = 1;
+        let nextReps = (cur.reps || 0) + 1;
+        if (quality === 'again') {
+            nextDays = 1;
+            nextReps = 0;
+        } else if (quality === 'good') {
+            nextDays = cur.intervalDays >= 3 ? Math.round(cur.intervalDays * 2) : 3;
+        } else if (quality === 'easy') {
+            nextDays = cur.intervalDays >= 7 ? Math.round(cur.intervalDays * 2.5) : 14;
+        }
+        srsMap[key] = {
+            intervalDays: nextDays,
+            reps: nextReps,
+            dueAt: Date.now() + nextDays * 86400000,
+            lastReviewedAt: Date.now()
+        };
+        saveJSON(STORAGE_SRS_STATE, srsMap, true);
+        return nextDays;
+    }
+
     function renderDailyFlashback() {
         const mount = document.getElementById('dailyFlashbackMount');
         if (!mount) return;
         const all = collectAllNotes();
-        if (all.length === 0) {
-            mount.innerHTML = '';
-            return;
-        }
-        const dayNum = Math.floor(Date.now() / 86400000);
-        const picked = all[(dayNum + flashbackOffset) % all.length];
+
+        const stats = loadStats();
+        const finished = loadJSON(STORAGE_FINISHED, []);
+        const progressMap = loadJSON(STORAGE_AUDIO_PROGRESS, {});
+        const completedAudio = Object.values(progressMap).filter((p) => p && p.percent >= 90).length;
+        const completedEbooks = cachedCloudR2Books.filter((b) => b && b.status === 'finished').length;
+        const completedBooks = finished.length + completedAudio + completedEbooks;
+        const goal = Math.max(1, stats.annualGoal || 12);
+        const goalPct = Math.min(100, Math.round((completedBooks / goal) * 100));
+        const streaks = computeStreaks(stats.dailySeconds || {});
+
+        const dayOfYear = Math.max(1, Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 1).getTime()) / 86400000));
+        const expectedByNow = (goal * dayOfYear) / 365;
+        const paceDiff = Math.round(completedBooks - expectedByNow);
+        const paceText = paceDiff >= 0
+            ? `🚀 Nhanh hơn tiến độ ${paceDiff} cuốn`
+            : `⏳ Cần thêm ${Math.abs(paceDiff)} cuốn để kịp mục tiêu`;
+
+        const { due } = getDueSrsQueue(all);
+        const currentCard = due.length > 0 ? due[(flashbackOffset) % due.length] : (all.length ? { entry: all[0], key: getSrsNoteKey(all[0]), rec: {} } : null);
 
         mount.innerHTML = `
-            <div class="flashback-banner">
-                <div class="flashback-left">
-                    <div class="flashback-badge">✨ Ôn tập ghi chú hôm nay • ${esc(picked.kindLabel)}</div>
-                    <p class="flashback-quote">"${esc(picked.text.slice(0, 220))}${picked.text.length > 220 ? '…' : ''}"</p>
-                    <div class="flashback-source">— <strong>${esc(picked.bookTitle)}</strong>${picked.author ? ` • ${esc(picked.author)}` : ''}</div>
+            <div class="bento-home-grid">
+                <div class="bento-goal-card">
+                    <div class="bento-goal-top">
+                        <span class="bento-goal-title">🎯 Mục tiêu ${new Date().getFullYear()} • 🔥 Streak ${streaks.current} ngày</span>
+                        <button type="button" class="flashback-btn" id="btnQuickGoalEdit" title="Đổi mục tiêu năm">Sửa</button>
+                    </div>
+                    <div class="bento-goal-num">${completedBooks} / ${goal} <span style="font-size:0.82rem;font-weight:500;color:var(--text-secondary);">cuốn (${goalPct}%)</span></div>
+                    <div class="bento-goal-bar"><div class="bento-goal-fill" style="width:${goalPct}%"></div></div>
+                    <div class="bento-goal-meta">
+                        <span>${paceText}</span>
+                        <span>⏱ Tổng: ${Math.round((stats.totalSeconds || 0) / 3600 * 10) / 10}h</span>
+                    </div>
                 </div>
-                <div class="flashback-actions">
-                    <button type="button" class="flashback-btn" id="btnFlashbackNext" title="Xem một ghi chú khác">🎲 Đổi câu</button>
-                    <button type="button" class="flashback-btn" id="btnFlashbackOpen">Mở kho ghi chú ↗</button>
+                <div class="bento-srs-card">
+                    ${currentCard ? `
+                        <div class="bento-goal-top">
+                            <span class="flashback-badge">🧠 Ôn tập hôm nay • ${due.length} thẻ đến hạn</span>
+                            <button type="button" class="flashback-btn" id="btnFlashbackOpen">Kho &amp; Markdown ↗</button>
+                        </div>
+                        <p class="flashback-quote">"${esc(currentCard.entry.text.slice(0, 210))}${currentCard.entry.text.length > 210 ? '…' : ''}"</p>
+                        <div class="flashback-source">— <strong>${esc(currentCard.entry.bookTitle)}</strong></div>
+                        <div class="srs-rating-row">
+                            <button type="button" class="srs-btn" data-srs-rate="again">🔄 Ôn sớm (1d)</button>
+                            <button type="button" class="srs-btn good" data-srs-rate="good">👍 Đã nhớ (+${currentCard.rec?.intervalDays >= 3 ? currentCard.rec.intervalDays * 2 : 3}d)</button>
+                            <button type="button" class="srs-btn easy" data-srs-rate="easy">⚡ Rất nhớ (+${currentCard.rec?.intervalDays >= 7 ? Math.round(currentCard.rec.intervalDays * 2.5) : 14}d)</button>
+                            <button type="button" class="flashback-btn" id="btnFlashbackNext">🎲 Đổi thẻ</button>
+                        </div>
+                    ` : `
+                        <div class="bento-goal-top">
+                            <span class="flashback-badge">🧠 Ôn tập Highlight (Spaced Repetition)</span>
+                            <button type="button" class="flashback-btn" id="btnFlashbackOpen">Mở kho ghi chú ↗</button>
+                        </div>
+                        <p class="flashback-quote" style="color:var(--text-secondary);">Chưa có ghi chú hoặc highlight nào. Khi đọc/nghe sách, hãy lưu trích dẫn để hệ thống nhắc ôn lại mỗi ngày giúp nhớ lâu hơn.</p>
+                    `}
                 </div>
             </div>
         `;
+
+        document.getElementById('btnQuickGoalEdit')?.addEventListener('click', () => {
+            const v = window.prompt('Đặt mục tiêu số cuốn hoàn thành trong năm nay:', String(goal));
+            const num = parseInt(v || '', 10);
+            if (num >= 1 && num <= 500) {
+                const s = loadStats();
+                s.annualGoal = num;
+                saveJSON(STORAGE_STATS, s, true);
+                renderDailyFlashback();
+                toast(`🎯 Đã cập nhật mục tiêu năm: ${num} cuốn`);
+            }
+        });
+
+        mount.querySelectorAll('[data-srs-rate]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                if (!currentCard) return;
+                const days = reviewSrsCard(currentCard.key, btn.dataset.srsRate);
+                toast(`✅ Sẽ nhắc lại sau ${days} ngày`);
+                renderDailyFlashback();
+            });
+        });
+
         document.getElementById('btnFlashbackNext')?.addEventListener('click', () => {
             flashbackOffset++;
             renderDailyFlashback();
@@ -1239,7 +1354,7 @@
             if (!byBook[key]) byBook[key] = [];
             byBook[key].push(e);
         });
-        let md = `# Kho Ghi Chú PlainReader (${new Date().toLocaleDateString('vi-VN')})\n\n`;
+        let md = `---\ntitle: PlainReader Notes Export\nexported: ${new Date().toISOString()}\ncount: ${all.length}\n---\n\n# Kho Ghi Chú PlainReader (${new Date().toLocaleDateString('vi-VN')})\n\n`;
         Object.entries(byBook).forEach(([title, items]) => {
             md += `## ${title}\n`;
             items.forEach((it) => {
@@ -1321,8 +1436,12 @@
                             <h2>📝 Kho Ghi Chú & Second Brain</h2>
                             <div style="font-size:0.84rem;color:var(--text-secondary);">Tổng hợp mọi ghi chú sách nói, mốc thời gian & highlight EPUB/PDF (<span id="notesHubSubCount">${all.length}</span> mục)</div>
                         </div>
-                        <button type="button" id="btnExportNotesMd" class="btn-import-audio-trigger">⬇️ Xuất Markdown (.md)</button>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                            <button type="button" id="btnToggleNotesFlashcard" class="flashback-btn">🧠 Ôn tập Flashcard</button>
+                            <button type="button" id="btnExportNotesMd" class="btn-import-audio-trigger">⬇️ Xuất Markdown (.md)</button>
+                        </div>
                     </div>
+                    <div id="notesFlashcardMount"></div>
                     <div class="notes-hub-controls">
                         <input type="search" id="notesHubSearchInput" class="notes-hub-search" value="${esc(notesHubSearch)}" placeholder="Tìm trong ghi chú, tên sách, trích dẫn...">
                         <div class="notes-hub-filter-pills">
@@ -1337,6 +1456,10 @@
             `;
 
             document.getElementById('btnExportNotesMd')?.addEventListener('click', exportNotesAsMarkdown);
+            document.getElementById('btnToggleNotesFlashcard')?.addEventListener('click', () => {
+                notesFlashcardOpen = !notesFlashcardOpen;
+                renderNotesFlashcardDeck();
+            });
             document.getElementById('notesHubSearchInput')?.addEventListener('input', (e) => {
                 notesHubSearch = e.target.value;
                 renderNotesHubGridOnly();
@@ -1350,7 +1473,52 @@
             });
         }
 
+        renderNotesFlashcardDeck();
         renderNotesHubGridOnly();
+    }
+
+    function renderNotesFlashcardDeck() {
+        const mount = document.getElementById('notesFlashcardMount');
+        if (!mount) return;
+        if (!notesFlashcardOpen) {
+            mount.innerHTML = '';
+            return;
+        }
+        const all = collectAllNotes();
+        const { due } = getDueSrsQueue(all);
+        if (!all.length) {
+            mount.innerHTML = '<div class="srs-deck-card">Chưa có ghi chú hay highlight nào để ôn tập.</div>';
+            return;
+        }
+        const card = due[0] || { entry: all[Math.floor(Math.random() * all.length)], key: null, rec: {} };
+        const key = card.key || getSrsNoteKey(card.entry);
+        mount.innerHTML = `
+            <div class="srs-deck-card">
+                <div class="bento-goal-top">
+                    <span class="flashback-badge">🧠 Flashcard (${due.length} thẻ đến hạn / ${all.length} tổng)</span>
+                    <button type="button" class="flashback-btn" id="btnCloseNotesDeck">Đóng ✕</button>
+                </div>
+                <p class="flashback-quote" style="font-size:1rem;">"${esc(card.entry.text)}"</p>
+                <div class="flashback-source">— <strong>${esc(card.entry.bookTitle)}</strong>${card.entry.author ? ` • ${esc(card.entry.author)}` : ''}</div>
+                <div class="srs-rating-row">
+                    <button type="button" class="srs-btn" data-deck-rate="again">🔄 Ôn sớm (1 ngày)</button>
+                    <button type="button" class="srs-btn good" data-deck-rate="good">👍 Đã nhớ (+3–7 ngày)</button>
+                    <button type="button" class="srs-btn easy" data-deck-rate="easy">⚡ Rất nhớ (+14–30 ngày)</button>
+                </div>
+            </div>
+        `;
+        document.getElementById('btnCloseNotesDeck')?.addEventListener('click', () => {
+            notesFlashcardOpen = false;
+            renderNotesFlashcardDeck();
+        });
+        mount.querySelectorAll('[data-deck-rate]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const days = reviewSrsCard(key, btn.dataset.deckRate);
+                toast(`🧠 Đã hẹn ôn lại sau ${days} ngày`);
+                renderNotesFlashcardDeck();
+                renderDailyFlashback();
+            });
+        });
     }
 
     function bindVoiceNoteButtons() {
@@ -1815,12 +1983,417 @@
     }
 
     // =========================================================================
-    // 10. Event Wiring & Init
+    // 10. Event Wiring, Ebook R2 Tab, Shell Navigation & Command Palette (v28)
     // =========================================================================
+    function formatR2Bytes(bytes) {
+        const b = Number(bytes) || 0;
+        if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+        if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(2) + ' MB';
+        return (b / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    }
+
+    function updateEbooksR2CountBadge() {
+        const el = document.getElementById('ebooksR2Count');
+        if (el) el.textContent = String(cachedCloudR2Books.length);
+    }
+
+    async function fetchCloudR2Books(silent = true) {
+        const pin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+        if (!pin) {
+            cachedCloudR2Books = [];
+            cachedCloudR2Bytes = 0;
+            updateEbooksR2CountBadge();
+            return [];
+        }
+        try {
+            const res = await fetch(BOOKS_API_BASE + '?t=' + Date.now(), {
+                headers: { 'X-Sync-Pin': pin }
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            cachedCloudR2Books = Array.isArray(data.books) ? data.books : [];
+            cachedCloudR2Bytes = Number(data.totalBytes) || 0;
+            cachedCloudR2Max = Number(data.maxBytes) || (9 * 1024 * 1024 * 1024);
+            updateEbooksR2CountBadge();
+            return cachedCloudR2Books;
+        } catch (err) {
+            if (!silent) toast('⚠️ Lỗi tải Ebook Cloud R2: ' + err.message);
+            return cachedCloudR2Books;
+        }
+    }
+
+    function getStatusBadgeText(status) {
+        if (status === 'finished') return '✅ Đã xong';
+        if (status === 'reading') return '📖 Đang đọc';
+        if (status === 'dnf') return '⏸ Tạm dừng';
+        if (status === 'rereading') return '🔁 Đọc lại';
+        return '🆕 Chưa đọc';
+    }
+
+    function renderEbooksR2GridOnly() {
+        const grid = document.getElementById('ebooksR2Grid');
+        if (!grid) return;
+
+        const linksMap = loadJSON(STORAGE_BOOK_AUDIO_LINKS, {});
+        const progressMap = loadJSON(STORAGE_AUDIO_PROGRESS, {});
+        const readerProgressMap = loadJSON(STORAGE_READER_PROGRESS, {});
+        const q = r2TabSearch.toLowerCase().trim();
+
+        const filtered = cachedCloudR2Books.filter((b) => {
+            if (!b) return false;
+            if (r2TabFilterStatus !== 'all' && (b.status || 'unread') !== r2TabFilterStatus) return false;
+            if (q) {
+                const hay = [b.title, b.author, b.format, ...(b.tags || [])].join(' ').toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+
+        grid.innerHTML = '';
+        const pin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+        if (!pin) {
+            grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;display:flex;padding:40px 20px;"><h3>Chưa nhập Sync PIN</h3><p>Hãy bấm nút "Đồng bộ" trên góc phải để nhập Sync PIN và xem toàn bộ tủ EPUB/PDF lưu trên Cloudflare R2.</p></div>';
+            return;
+        }
+        if (filtered.length === 0) {
+            grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;display:flex;padding:40px 20px;"><h3>Chưa có ebook phù hợp trên R2</h3><p>Mở trang Đọc sách và kéo thả file EPUB/PDF để tự động lưu lên R2 (miễn phí tới 9 GB).</p><a href="reader.html" class="enhance-primary-btn" style="margin-top:10px;text-decoration:none;">⬆️ Tải sách lên ngay</a></div>';
+            return;
+        }
+
+        filtered.forEach((book) => {
+            const card = document.createElement('div');
+            card.className = 'ebook-r2-card';
+            const rp = readerProgressMap[book.id] || {};
+            const pct = Math.min(100, Math.max(0, Number(rp.percent) || 0));
+            const linkedAudioId = linksMap[book.id];
+            const linkedAudio = linkedAudioId ? progressMap[linkedAudioId] : null;
+
+            const tagsHtml = Array.isArray(book.tags) && book.tags.length
+                ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:2px;">${book.tags.slice(0, 4).map((t) => `<span style="font-size:0.68rem;padding:1px 6px;border-radius:6px;background:rgba(108,92,231,0.16);color:#a29bfe;">#${esc(t)}</span>`).join('')}</div>`
+                : '';
+
+            card.innerHTML = `
+                <div class="ebook-r2-row">
+                    ${book.coverDataUrl
+                        ? `<img class="ebook-r2-cover" src="${book.coverDataUrl}" alt="${esc(book.title)}">`
+                        : `<div class="ebook-r2-cover-fb"><span>${esc(book.format || 'EPUB')}</span><span>📖</span></div>`}
+                    <div class="ebook-r2-body">
+                        <div class="ebook-r2-title">${esc(book.title || book.fileName)}</div>
+                        ${book.author ? `<div class="ebook-r2-meta">${esc(book.author)}</div>` : ''}
+                        <div class="ebook-r2-meta">${getStatusBadgeText(book.status)} • ${pct}% • ${formatR2Bytes(book.size)}</div>
+                        ${tagsHtml}
+                    </div>
+                </div>
+                ${linkedAudio ? `
+                    <div class="ebook-r2-paired-bar">
+                        <span>🎧 Gắn audio: ${esc((linkedAudio.title || linkedAudioId).slice(0, 28))}</span>
+                        <button type="button" class="flashback-btn" data-unpair="1" title="Gỡ liên kết audio">✕</button>
+                    </div>
+                ` : ''}
+                <div class="ebook-r2-actions">
+                    <a href="reader.html?book=${encodeURIComponent(book.id)}" class="enhance-primary-btn" style="padding:8px 12px;font-size:0.8rem;">📖 ${pct > 2 ? 'Đọc tiếp' : 'Đọc mắt'}</a>
+                    ${linkedAudio
+                        ? '<button type="button" class="flashback-btn" data-play-paired="1">🎧 Nghe sách nói</button>'
+                        : '<button type="button" class="flashback-btn" data-pair-audio="1">🔗 Gắn Sách nói</button>'}
+                </div>
+            `;
+
+            card.querySelector('[data-play-paired]')?.addEventListener('click', () => {
+                if (linkedAudio) bridge()?.openPlayerForHistoryItem?.(linkedAudio, true);
+            });
+            card.querySelector('[data-unpair]')?.addEventListener('click', () => {
+                const cur = loadJSON(STORAGE_BOOK_AUDIO_LINKS, {});
+                delete cur[book.id];
+                saveJSON(STORAGE_BOOK_AUDIO_LINKS, cur, true);
+                renderEbooksR2GridOnly();
+                toast('Đã gỡ liên kết sách nói');
+            });
+            card.querySelector('[data-pair-audio]')?.addEventListener('click', () => {
+                const list = Object.values(progressMap).filter((p) => p && p.identifier && p.title);
+                if (!list.length) {
+                    toast('Chưa có sách nói nào trong Tiến trình nghe để ghép đôi');
+                    return;
+                }
+                const menu = list.slice(0, 12).map((a, idx) => `${idx + 1}. ${a.title}`).join('\n');
+                const ans = window.prompt(`Chọn số thứ tự Sách nói để ghép với "${book.title}":\n\n${menu}`, '1');
+                const num = parseInt(ans || '', 10);
+                if (!num || num < 1 || num > Math.min(12, list.length)) return;
+                const pickedAudio = list[num - 1];
+                const cur = loadJSON(STORAGE_BOOK_AUDIO_LINKS, {});
+                cur[book.id] = pickedAudio.identifier;
+                saveJSON(STORAGE_BOOK_AUDIO_LINKS, cur, true);
+                renderEbooksR2GridOnly();
+                toast(`🔗 Đã ghép "${book.title}" ⇄ "${pickedAudio.title}"`);
+            });
+
+            grid.appendChild(card);
+        });
+    }
+
+    async function renderEbooksR2Tab() {
+        const container = document.getElementById('contentEbooks');
+        if (!container) return;
+        await fetchCloudR2Books(true);
+
+        const pct = Math.min(100, (cachedCloudR2Bytes / Math.max(1, cachedCloudR2Max)) * 100);
+        if (!document.getElementById('ebooksR2SearchInput')) {
+            container.innerHTML = `
+                <div class="ebooks-r2-panel">
+                    <div class="ebooks-r2-header">
+                        <div>
+                            <h2 style="margin:0 0 4px;">📚 Tủ Sách Ebook Cloud R2</h2>
+                            <div style="font-size:0.84rem;color:var(--text-secondary);" id="ebooksR2QuotaText">Dung lượng R2: ${formatR2Bytes(cachedCloudR2Bytes)} / ${formatR2Bytes(cachedCloudR2Max)} (gói miễn phí $0)</div>
+                        </div>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                            <button type="button" id="btnRefreshEbooksR2Tab" class="flashback-btn">🔄 Làm mới Cloud</button>
+                            <a href="reader.html" class="enhance-primary-btn" style="text-decoration:none;">⬆️ Tải EPUB/PDF lên</a>
+                        </div>
+                    </div>
+                    <div class="bento-goal-bar"><div class="bento-goal-fill" id="ebooksR2QuotaBar" style="width:${pct.toFixed(2)}%"></div></div>
+                    <div class="ebooks-r2-toolbar">
+                        <input type="search" id="ebooksR2SearchInput" class="notes-hub-search" value="${esc(r2TabSearch)}" placeholder="Tìm ebook theo tên, tác giả, thẻ...">
+                        <div class="notes-hub-filter-pills" id="ebooksR2StatusPills">
+                            <button type="button" class="history-pill-btn ${r2TabFilterStatus === 'all' ? 'active' : ''}" data-r2st="all">Tất cả</button>
+                            <button type="button" class="history-pill-btn ${r2TabFilterStatus === 'reading' ? 'active' : ''}" data-r2st="reading">📖 Đang đọc</button>
+                            <button type="button" class="history-pill-btn ${r2TabFilterStatus === 'unread' ? 'active' : ''}" data-r2st="unread">🆕 Chưa đọc</button>
+                            <button type="button" class="history-pill-btn ${r2TabFilterStatus === 'finished' ? 'active' : ''}" data-r2st="finished">✅ Đã xong</button>
+                            <button type="button" class="history-pill-btn ${r2TabFilterStatus === 'dnf' ? 'active' : ''}" data-r2st="dnf">⏸ Tạm dừng</button>
+                            <button type="button" class="history-pill-btn ${r2TabFilterStatus === 'rereading' ? 'active' : ''}" data-r2st="rereading">🔁 Đọc lại</button>
+                        </div>
+                    </div>
+                    <div class="ebooks-r2-grid" id="ebooksR2Grid"></div>
+                </div>
+            `;
+            document.getElementById('ebooksR2SearchInput')?.addEventListener('input', (e) => {
+                r2TabSearch = e.target.value;
+                renderEbooksR2GridOnly();
+            });
+            document.getElementById('ebooksR2StatusPills')?.querySelectorAll('[data-r2st]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    r2TabFilterStatus = btn.dataset.r2st || 'all';
+                    document.getElementById('ebooksR2StatusPills').querySelectorAll('[data-r2st]').forEach((b) => {
+                        b.classList.toggle('active', b.dataset.r2st === r2TabFilterStatus);
+                    });
+                    renderEbooksR2GridOnly();
+                });
+            });
+            document.getElementById('btnRefreshEbooksR2Tab')?.addEventListener('click', async () => {
+                await fetchCloudR2Books(false);
+                renderEbooksR2Tab();
+            });
+        } else {
+            const qt = document.getElementById('ebooksR2QuotaText');
+            const qb = document.getElementById('ebooksR2QuotaBar');
+            if (qt) qt.textContent = `Dung lượng R2: ${formatR2Bytes(cachedCloudR2Bytes)} / ${formatR2Bytes(cachedCloudR2Max)} (gói miễn phí $0)`;
+            if (qb) qb.style.width = pct.toFixed(2) + '%';
+        }
+
+        renderEbooksR2GridOnly();
+    }
+
+    function syncCompactHeroAndNav(activeTab) {
+        const searchSec = document.getElementById('searchResultsSection');
+        const searching = searchSec && searchSec.style.display !== 'none';
+        const tabName = activeTab || document.querySelector('.tab.active')?.dataset?.tab || 'history';
+        const shouldCompact = searching || tabName !== 'explore';
+        document.body.classList.toggle('compact-hero', Boolean(shouldCompact));
+
+        document.querySelectorAll('.mobile-nav-btn[data-mob-tab]').forEach((btn) => {
+            btn.classList.toggle('active', btn.dataset.mobTab === tabName);
+        });
+    }
+
+    function initShellNavigation() {
+        const moreSheet = document.getElementById('mobileMoreSheet');
+        const closeSheet = () => { if (moreSheet) moreSheet.style.display = 'none'; };
+
+        document.querySelectorAll('[data-mob-tab]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const target = btn.dataset.mobTab;
+                closeSheet();
+                if (target) bridge()?.switchTab?.(target);
+            });
+        });
+
+        document.getElementById('btnMobileMoreNav')?.addEventListener('click', () => {
+            if (!moreSheet) return;
+            moreSheet.style.display = moreSheet.style.display === 'none' ? 'block' : 'none';
+        });
+        document.getElementById('mobileMoreBackdrop')?.addEventListener('click', closeSheet);
+
+        const searchSec = document.getElementById('searchResultsSection');
+        if (searchSec && typeof MutationObserver !== 'undefined') {
+            new MutationObserver(() => syncCompactHeroAndNav()).observe(searchSec, { attributes: true, attributeFilter: ['style'] });
+        }
+        syncCompactHeroAndNav();
+    }
+
+    function initCommandPalette() {
+        const root = document.getElementById('enhancementsModalsRoot');
+        if (!root || document.getElementById('cmdPaletteOverlay')) return;
+        const wrap = document.createElement('div');
+        wrap.id = 'cmdPaletteOverlay';
+        wrap.className = 'cmd-palette-overlay';
+        wrap.style.display = 'none';
+        wrap.innerHTML = `
+            <div class="cmd-palette-card" role="dialog" aria-label="Tìm nhanh toàn cục">
+                <div class="cmd-palette-head">
+                    <span>⚡</span>
+                    <input type="text" id="cmdPaletteInput" class="cmd-palette-input" placeholder="Tìm Ebook R2, Sách nói, Highlight, Ghi chú hoặc gõ lệnh...">
+                    <button type="button" id="btnCloseCmdPalette" class="flashback-btn">ESC</button>
+                </div>
+                <div class="cmd-palette-list" id="cmdPaletteList"></div>
+            </div>
+        `;
+        root.appendChild(wrap);
+
+        const input = document.getElementById('cmdPaletteInput');
+        const listEl = document.getElementById('cmdPaletteList');
+        let activeIdx = 0;
+        let currentItems = [];
+
+        function buildItems(query) {
+            const q = (query || '').toLowerCase().trim();
+            const items = [];
+
+            cachedCloudR2Books.forEach((b) => {
+                items.push({
+                    kind: 'Ebook R2',
+                    title: b.title || b.fileName,
+                    sub: b.author || b.format,
+                    search: `${b.title} ${b.author} ${(b.tags || []).join(' ')}`.toLowerCase(),
+                    run: () => { window.location.href = `reader.html?book=${encodeURIComponent(b.id)}`; }
+                });
+            });
+
+            const progMap = loadJSON(STORAGE_AUDIO_PROGRESS, {});
+            Object.values(progMap).forEach((a) => {
+                if (!a || !a.identifier || !a.title) return;
+                items.push({
+                    kind: 'Sách nói',
+                    title: a.title,
+                    sub: a.author || `${Math.round(a.percent || 0)}%`,
+                    search: `${a.title} ${a.author || ''}`.toLowerCase(),
+                    run: () => { bridge()?.openPlayerForHistoryItem?.(a, true); }
+                });
+            });
+
+            collectAllNotes().slice(0, 80).forEach((n) => {
+                items.push({
+                    kind: n.kindLabel || 'Ghi chú',
+                    title: n.text.slice(0, 72) + (n.text.length > 72 ? '…' : ''),
+                    sub: n.bookTitle,
+                    search: `${n.text} ${n.bookTitle} ${n.author || ''}`.toLowerCase(),
+                    run: () => {
+                        notesHubSearch = n.text.slice(0, 28);
+                        bridge()?.switchTab?.('notes-hub');
+                        setTimeout(() => {
+                            const inp = document.getElementById('notesHubSearchInput');
+                            if (inp) { inp.value = notesHubSearch; renderNotesHubGridOnly(); }
+                        }, 50);
+                    }
+                });
+            });
+
+            [
+                { kind: 'Đi tới', title: 'Mở Trình đọc EPUB / PDF (reader.html)', sub: 'Tải lên hoặc đọc sách chữ', run: () => { window.location.href = 'reader.html'; } },
+                { kind: 'Đi tới', title: 'Tab Tủ Sách Ebook Cloud R2', sub: 'Quản lý ebook & ghép đôi sách nói', run: () => bridge()?.switchTab?.('ebooks') },
+                { kind: 'Hành động', title: 'Xuất toàn bộ Ghi chú ra Markdown (.md)', sub: 'Tương thích Obsidian / Notion', run: () => exportNotesAsMarkdown() },
+                { kind: 'Đi tới', title: 'Ôn tập Flashcard (Kho Ghi chú)', sub: 'Spaced Repetition', run: () => { notesFlashcardOpen = true; bridge()?.switchTab?.('notes-hub'); } },
+                { kind: 'Hành động', title: 'Mở Đồng bộ Cloudflare', sub: 'Sync PIN & Sao lưu JSON', run: () => document.getElementById('btnOpenSyncModal')?.click() }
+            ].forEach((act) => {
+                items.push({ ...act, search: `${act.title} ${act.sub}`.toLowerCase() });
+            });
+
+            return q ? items.filter((it) => it.search.includes(q)).slice(0, 25) : items.slice(0, 14);
+        }
+
+        function renderList() {
+            currentItems = buildItems(input.value);
+            if (activeIdx >= currentItems.length) activeIdx = 0;
+            listEl.innerHTML = '';
+            if (!currentItems.length) {
+                listEl.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-secondary);font-size:0.86rem;">Không tìm thấy kết quả phù hợp.</div>';
+                return;
+            }
+            currentItems.forEach((it, idx) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'cmd-palette-item' + (idx === activeIdx ? ' is-active' : '');
+                btn.innerHTML = `
+                    <div style="min-width:0;">
+                        <div style="font-size:0.88rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(it.title)}</div>
+                        ${it.sub ? `<div style="font-size:0.74rem;color:var(--text-secondary);">${esc(it.sub)}</div>` : ''}
+                    </div>
+                    <span class="cmd-palette-kind">${esc(it.kind)}</span>
+                `;
+                btn.addEventListener('click', () => {
+                    closePalette();
+                    it.run();
+                });
+                listEl.appendChild(btn);
+            });
+        }
+
+        function openPalette() {
+            wrap.style.display = 'flex';
+            input.value = '';
+            activeIdx = 0;
+            renderList();
+            setTimeout(() => input.focus(), 30);
+        }
+
+        function closePalette() {
+            wrap.style.display = 'none';
+        }
+
+        document.getElementById('btnOpenCmdPalette')?.addEventListener('click', openPalette);
+        document.getElementById('btnMobileMoreCmd')?.addEventListener('click', () => {
+            const ms = document.getElementById('mobileMoreSheet');
+            if (ms) ms.style.display = 'none';
+            openPalette();
+        });
+        document.getElementById('btnCloseCmdPalette')?.addEventListener('click', closePalette);
+        wrap.addEventListener('click', (e) => {
+            if (e.target === wrap) closePalette();
+        });
+        input.addEventListener('input', () => {
+            activeIdx = 0;
+            renderList();
+        });
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') { closePalette(); return; }
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (currentItems.length) { activeIdx = (activeIdx + 1) % currentItems.length; renderList(); }
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (currentItems.length) { activeIdx = (activeIdx - 1 + currentItems.length) % currentItems.length; renderList(); }
+            } else if (e.key === 'Enter' && currentItems[activeIdx]) {
+                e.preventDefault();
+                const picked = currentItems[activeIdx];
+                closePalette();
+                picked.run();
+            }
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                if (wrap.style.display === 'none') openPalette();
+                else closePalette();
+            } else if (e.key === 'Escape' && wrap.style.display !== 'none') {
+                closePalette();
+            }
+        });
+    }
+
     function init() {
         initPWA();
         initOledToggle();
         injectEnhancementModals();
+        initShellNavigation();
+        initCommandPalette();
         initMediaSessionHandlers();
         bindDrivingEvents();
         bindAudioToolsEvents();
@@ -1832,6 +2405,9 @@
         renderDailyFlashback();
         enhanceHistoryCards();
         renderReaderProgressOnHome();
+        fetchCloudR2Books(true).then(() => {
+            renderDailyFlashback();
+        });
 
         window.addEventListener('plainreader:historyrendered', () => {
             enhanceHistoryCards();
@@ -1864,8 +2440,10 @@
 
         window.addEventListener('plainreader:tabchange', (e) => {
             const tab = e?.detail?.tab;
+            syncCompactHeroAndNav(tab);
             if (tab === 'notes-hub') renderNotesHub();
             else if (tab === 'stats') renderStatsDashboard();
+            else if (tab === 'ebooks') renderEbooksR2Tab();
             else if (tab === 'history') {
                 renderDailyFlashback();
                 enhanceHistoryCards();
@@ -1875,7 +2453,10 @@
 
         window.addEventListener('plainreader:synced', () => {
             updateNotesHubBadge();
-            renderDailyFlashback();
+            fetchCloudR2Books(true).then(() => {
+                renderDailyFlashback();
+                if (document.getElementById('contentEbooks')?.classList.contains('active')) renderEbooksR2Tab();
+            });
             enhanceHistoryCards();
             renderReaderProgressOnHome();
             if (document.getElementById('contentNotesHub')?.classList.contains('active')) renderNotesHub();

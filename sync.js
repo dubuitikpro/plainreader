@@ -24,6 +24,8 @@
     const STORAGE_AUDIO_QUEUE = 'plainreader-audio-queue';
     const STORAGE_READER_PROGRESS = 'plainreader-reader-progress';
     const STORAGE_CUSTOM_AUDIO = 'plainreader-custom-audio';
+    const STORAGE_SRS_STATE = 'plainreader-srs-state';
+    const STORAGE_BOOK_AUDIO_LINKS = 'plainreader-book-audio-links';
     const STORAGE_LAST_UPDATED = 'plainreader-last-updated';
     const STORAGE_LAST_SYNC_TIME = 'plainreader-last-sync-time';
 
@@ -94,6 +96,8 @@
             audioQueue: parseLocal(STORAGE_AUDIO_QUEUE, []),
             readerProgress: parseLocal(STORAGE_READER_PROGRESS, {}),
             customAudio: parseLocal(STORAGE_CUSTOM_AUDIO, {}),
+            srsState: parseLocal(STORAGE_SRS_STATE, {}),
+            bookAudioLinks: parseLocal(STORAGE_BOOK_AUDIO_LINKS, {}),
             theme: localStorage.getItem(STORAGE_THEME) || 'dark'
         };
     }
@@ -134,6 +138,8 @@
                 if (data.audioQueue) localStorage.setItem(STORAGE_AUDIO_QUEUE, JSON.stringify(data.audioQueue));
                 if (data.readerProgress) localStorage.setItem(STORAGE_READER_PROGRESS, JSON.stringify(data.readerProgress));
                 if (data.customAudio) localStorage.setItem(STORAGE_CUSTOM_AUDIO, JSON.stringify(data.customAudio));
+                if (data.srsState) localStorage.setItem(STORAGE_SRS_STATE, JSON.stringify(data.srsState));
+                if (data.bookAudioLinks) localStorage.setItem(STORAGE_BOOK_AUDIO_LINKS, JSON.stringify(data.bookAudioLinks));
                 if (data.theme) {
                     localStorage.setItem(STORAGE_THEME, data.theme);
                     document.documentElement.setAttribute('data-theme', data.theme);

@@ -60,6 +60,7 @@
     const BOOKS_DB_NAME = 'PlainReaderBooksDB';
     const BOOKS_STORE_NAME = 'books';
     const BOOKS_API_BASE = 'https://plainreader-sync.dinoleeht2m.workers.dev/books';
+    const AI_BOOK_ENDPOINT = 'https://plainreader-sync.dinoleeht2m.workers.dev/ai/book';
     let cloudBooksCatalog = [];
     let cloudTotalBytes = 0;
     let cloudMaxBytes = 9 * 1024 * 1024 * 1024;
@@ -1657,6 +1658,8 @@
     function getStatusBadgeLabel(status) {
         if (status === 'finished') return '✅ Đã xong';
         if (status === 'reading') return '📖 Đang đọc';
+        if (status === 'dnf') return '⏸ Tạm dừng';
+        if (status === 'rereading') return '🔁 Đọc lại';
         return '🆕 Chưa đọc';
     }
 
@@ -1721,9 +1724,9 @@
         return Array.from(byId.values()).map((item) => {
             const prog = progressMap[item.id] || {};
             const pct = Math.min(100, Math.max(0, Number(prog.percent) || 0));
-            const effectiveStatus = item.status === 'finished' || pct >= 98
-                ? 'finished'
-                : (item.status === 'reading' || pct >= 3 ? 'reading' : 'unread');
+            const effectiveStatus = (item.status === 'dnf' || item.status === 'rereading')
+                ? item.status
+                : (item.status === 'finished' || pct >= 98 ? 'finished' : (item.status === 'reading' || pct >= 3 ? 'reading' : 'unread'));
             return {
                 ...item,
                 status: effectiveStatus,
@@ -1767,6 +1770,8 @@
                 <button type="button" class="shelf-pill" data-status="reading">📖 Đang đọc</button>
                 <button type="button" class="shelf-pill" data-status="unread">🆕 Chưa đọc</button>
                 <button type="button" class="shelf-pill" data-status="finished">✅ Đã xong</button>
+                <button type="button" class="shelf-pill" data-status="rereading">🔁 Đọc lại</button>
+                <button type="button" class="shelf-pill" data-status="dnf">⏸ Tạm dừng</button>
             </div>
             <div class="shelf-tag-row" id="shelfTagPills" style="display:none;"></div>
             <div class="saved-books-grid" id="savedBooksGrid"></div>
@@ -2622,6 +2627,96 @@
         const showing = drawer.style.display !== 'none';
         drawer.style.display = showing ? 'none' : 'flex';
         if (!showing) renderReaderHighlightsDrawer();
+    });
+
+    // =========================================
+    // AI Book Companion (Workers AI /ai/book)
+    // =========================================
+    const readerAiDrawer = document.getElementById('readerAiDrawer');
+    const readerAiOutput = document.getElementById('readerAiOutput');
+    const readerAiInput = document.getElementById('readerAiInput');
+
+    function renderAiTextHtml(raw) {
+        return String(raw || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+            .replace(/^###?\s+(.+)$/gm, '<div style="font-weight:700;margin:8px 0 4px;color:#a29bfe;">$1</div>')
+            .replace(/\n/g, '<br>');
+    }
+
+    function getActiveReaderAiContext() {
+        const ch = viewMode === 'single'
+            ? chapters[activeChapterIndex]
+            : (chapters.find((c) => c.visible) || chapters[0]);
+        const text = ch
+            ? String(ch.content || '').slice(0, 12000)
+            : Array.from(readerContent.querySelectorAll('.reader-paragraph')).map((p) => p.textContent).join('\n\n').slice(0, 12000);
+        return {
+            title: currentFileMeta?.title || fileNameEl?.textContent || 'Sách đang đọc',
+            chapterTitle: ch?.title || getCurrentVisibleChapterTitle() || 'Chương hiện tại',
+            text
+        };
+    }
+
+    async function askReaderAi(mode, question = '') {
+        if (!readerAiOutput) return;
+        let pin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+        if (!pin) {
+            const entered = window.prompt('Nhập Sync PIN PlainReader để dùng Trợ lý AI Cloudflare:', '');
+            if (!entered || !entered.trim()) return;
+            pin = entered.trim();
+            if (window.PlainSync?.setPin) window.PlainSync.setPin(pin);
+            else localStorage.setItem(STORAGE_SYNC_PIN, pin);
+        }
+        const ctx = getActiveReaderAiContext();
+        if (!ctx.text && !question) {
+            readerAiOutput.textContent = 'Hãy mở một cuốn sách trước khi hỏi AI.';
+            return;
+        }
+        readerAiOutput.innerHTML = '⏳ Đang phân tích nội dung chương bằng Cloudflare Workers AI...';
+        try {
+            const res = await fetch(AI_BOOK_ENDPOINT, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Sync-Pin': pin
+                },
+                body: JSON.stringify({
+                    title: ctx.title,
+                    chapterTitle: ctx.chapterTitle,
+                    text: ctx.text,
+                    question,
+                    mode
+                })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.answer) {
+                throw new Error(data.error || ('HTTP ' + res.status));
+            }
+            readerAiOutput.innerHTML = renderAiTextHtml(data.answer);
+        } catch (err) {
+            readerAiOutput.textContent = '⚠️ Lỗi AI: ' + err.message;
+        }
+    }
+
+    document.getElementById('btnOpenReaderAi')?.addEventListener('click', () => {
+        if (!readerAiDrawer) return;
+        const showing = readerAiDrawer.style.display !== 'none';
+        readerAiDrawer.style.display = showing ? 'none' : 'flex';
+    });
+    document.getElementById('btnCloseReaderAi')?.addEventListener('click', () => {
+        if (readerAiDrawer) readerAiDrawer.style.display = 'none';
+    });
+    document.getElementById('btnAiSummary')?.addEventListener('click', () => askReaderAi('summary'));
+    document.getElementById('btnAiExplain')?.addEventListener('click', () => askReaderAi('explain'));
+    document.getElementById('btnAiTakeaways')?.addEventListener('click', () => askReaderAi('takeaways'));
+    document.getElementById('readerAiForm')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const q = (readerAiInput?.value || '').trim();
+        if (!q) return;
+        askReaderAi('chat', q);
     });
 
     if (window.PlainSync && typeof window.PlainSync.init === 'function') {
