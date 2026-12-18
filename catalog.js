@@ -1701,7 +1701,7 @@
             ? `${title} (${originalTitle})` 
             : title;
         const prompt = `Bạn là chuyên gia sách PlainReader. Hãy phân tích và tóm tắt ngắn gọn 2-3 câu về nội dung cốt lõi, giá trị tri thức và bài học lớn nhất của cuốn sách "${bookName}" của tác giả ${author || ''}. Trả về tiếng Việt tự nhiên, súc tích, truyền cảm hứng, không dùng markdown.`;
-        const candidateModels = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
+        const candidateModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'];
         for (const model of candidateModels) {
             try {
                 const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
@@ -2197,7 +2197,7 @@
             showToast('💡 Nhập câu hỏi hoặc chủ đề bạn muốn nhờ AI gợi ý!');
             return;
         }
-        saveSearchHistory(q);
+        saveSearchKeyword(q);
         if (recAiPromptInput) recAiPromptInput.value = q;
         currentRecEngine = 'ai';
         currentRecPage = 1;
@@ -2218,6 +2218,7 @@
         if (recEndMessage) recEndMessage.style.display = 'none';
         if (btnRecLoadMore) btnRecLoadMore.style.display = 'block';
         runRecommendationSearch(q, 'ai', currentRecMood, 1, false);
+        document.getElementById('contentRecommend')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     // Search Form submission (unified Ask AI primary action; Library search available via #btnSearchLibraryDirect)
@@ -9121,12 +9122,15 @@ Trả về duy nhất định dạng JSON thuần không có markdown code block
   ]
 }`;
 
-        const candidateModels = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
+        const candidateModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'];
         let resp = null;
         let lastError = null;
 
         for (const model of candidateModels) {
+            let tid = null;
             try {
+                const ctrl = new AbortController();
+                tid = setTimeout(() => ctrl.abort(), 14000);
                 const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
                 const r = await fetch(url, {
                     method: 'POST',
@@ -9134,8 +9138,10 @@ Trả về duy nhất định dạng JSON thuần không có markdown code block
                     body: JSON.stringify({
                         contents: [{ parts: [{ text: prompt }] }],
                         generationConfig: { temperature: 0.7, maxOutputTokens: 2500 }
-                    })
+                    }),
+                    signal: ctrl.signal
                 });
+                clearTimeout(tid);
                 if (r.ok) {
                     resp = r;
                     break;
@@ -9143,6 +9149,7 @@ Trả về duy nhất định dạng JSON thuần không có markdown code block
                     lastError = new Error(`Model ${model} returned status ${r.status}`);
                 }
             } catch (e) {
+                if (tid) clearTimeout(tid);
                 lastError = e;
             }
         }

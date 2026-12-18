@@ -1511,15 +1511,55 @@
         const pct = s.duration > 0 ? Math.round((s.currentTime / s.duration) * 100) : 0;
         const fullPrompt = `Bạn là trợ lý sách thông minh bằng tiếng Việt.\nCuốn sách: "${s.title}" của "${s.author || 'Không rõ'}".\nNgười dùng đang nghe ở phần "${s.trackTitle || 'Chương hiện tại'}" (${pct}%).\nYêu cầu: ${promptText}\nHãy trả lời súc tích, rõ ràng, gạch đầu dòng dễ đọc trên điện thoại.`;
 
+        const pin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+        if (pin) {
+            let tid = null;
+            try {
+                const ctrl = new AbortController();
+                tid = setTimeout(() => ctrl.abort(), 14000);
+                const wRes = await fetch('https://plainreader-sync.dinoleeht2m.workers.dev/ai/book', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Sync-Pin': pin
+                    },
+                    body: JSON.stringify({
+                        title: s.title,
+                        author: s.author || '',
+                        chapter: s.trackTitle || '',
+                        percent: pct,
+                        prompt: promptText
+                    }),
+                    signal: ctrl.signal
+                });
+                clearTimeout(tid);
+                if (wRes.ok) {
+                    const wData = await wRes.json();
+                    const wText = wData?.reply || wData?.answer || wData?.text;
+                    if (wText && String(wText).trim()) {
+                        outEl.textContent = String(wText).trim();
+                        return;
+                    }
+                }
+            } catch (e) {
+                if (tid) clearTimeout(tid);
+            }
+        }
+
         if (apiKey) {
-            const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+            const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'];
             for (const model of models) {
+                let tid = null;
                 try {
+                    const ctrl = new AbortController();
+                    tid = setTimeout(() => ctrl.abort(), 14000);
                     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ contents: [{ parts: [{ text: fullPrompt }] }] })
+                        body: JSON.stringify({ contents: [{ parts: [{ text: fullPrompt }] }] }),
+                        signal: ctrl.signal
                     });
+                    clearTimeout(tid);
                     if (res.ok) {
                         const json = await res.json();
                         const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -1528,7 +1568,9 @@
                             return;
                         }
                     }
-                } catch (e) {}
+                } catch (e) {
+                    if (tid) clearTimeout(tid);
+                }
             }
         }
 
