@@ -1892,5 +1892,117 @@ body.compact-hero .search-box {
     }
 }
 
+/* ==========================================================================
+   v32.2 — Configurable Book Source & Custom Search URL Panel (#bookModal)
+   ========================================================================== */
+.book-source-panel {
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: 14px;
+    border: 1px solid rgba(162, 155, 254, 0.32);
+    background: rgba(108, 92, 231, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+[data-theme="light"] .book-source-panel {
+    background: rgba(91, 76, 219, 0.05);
+    border-color: rgba(91, 76, 219, 0.25);
+}
+
+.book-source-section-title {
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--text-secondary, #cbd5e1);
+}
+
+.book-source-quick-row,
+.book-source-default-row,
+.book-source-custom-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.book-source-quick-link,
+.book-source-default-btn,
+.book-source-save-btn,
+.book-source-reset-btn {
+    padding: 5px 10px;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-primary, #f1f5f9);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    font-family: inherit;
+}
+
+[data-theme="light"] .book-source-quick-link,
+[data-theme="light"] .book-source-default-btn,
+[data-theme="light"] .book-source-save-btn,
+[data-theme="light"] .book-source-reset-btn {
+    background: #ffffff;
+    border-color: rgba(0, 0, 0, 0.12);
+    color: #1e293b;
+}
+
+.book-source-quick-link:hover,
+.book-source-default-btn:hover,
+.book-source-save-btn:hover,
+.book-source-reset-btn:hover {
+    border-color: #00cec9;
+    color: #00cec9;
+}
+
+.book-source-default-btn.active {
+    border-color: #00cec9;
+    background: rgba(0, 206, 201, 0.18);
+    color: #00cec9;
+}
+
+.book-source-save-btn {
+    border-color: rgba(0, 206, 201, 0.45);
+    background: rgba(0, 206, 201, 0.16);
+    color: #00cec9;
+}
+
+.book-source-custom-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+[data-theme="light"] .book-source-custom-box {
+    border-top-color: rgba(0, 0, 0, 0.08);
+}
+
+.book-source-input {
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(0, 0, 0, 0.28);
+    color: var(--text-primary, #f8fafc);
+    font-size: 0.78rem;
+    box-sizing: border-box;
+    font-family: inherit;
+}
+
+[data-theme="light"] .book-source-input {
+    background: #ffffff;
+    border-color: rgba(0, 0, 0, 0.16);
+    color: #1e293b;
+}
+
 
 

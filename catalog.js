@@ -26,7 +26,23 @@
     const STORAGE_AUDIO_NOTES = 'plainreader-audio-notes';
     const STORAGE_AUDIO_LAST_PLAYED = 'plainreader-audio-last-played';
     const STORAGE_AUDIO_STATE = 'plainreader-audio-state';
+    const STORAGE_BOOK_SEARCH_SOURCE = 'plainreader-book-search-source';
     const PAGE_SIZE = 20;
+
+    const BOOK_SEARCH_SOURCES = {
+        archive: {
+            name: 'Internet Archive',
+            buildUrl: (q) => `https://archive.org/search?query=${encodeURIComponent(q)}&and[]=mediatype%3A%22texts%22`
+        },
+        gutenberg: {
+            name: 'Project Gutenberg',
+            buildUrl: (q) => `https://www.gutenberg.org/ebooks/search/?query=${encodeURIComponent(q)}`
+        },
+        google_books: {
+            name: 'Google Books',
+            buildUrl: (q) => `https://www.google.com/search?tbm=bks&q=${encodeURIComponent(q)}`
+        }
+    };
 
     // =========================================
     // Global Diacritics Remover Helper
@@ -66,6 +82,8 @@
     let currentPage = 1;
     let totalResults = 0;
     let currentModalBook = null;
+    let currentModalPrimarySearch = '';
+    let currentModalOrigSearch = '';
     let isLoading = false;
 
     // =========================================
@@ -137,6 +155,8 @@
     const modalBtnGoodreads = document.getElementById('modalBtnGoodreads');
     const modalBtnAnnaArchive = document.getElementById('modalBtnAnnaArchive');
     const modalBtnAnnaArchiveEn = document.getElementById('modalBtnAnnaArchiveEn');
+    const modalBtnBookSourceLabel = document.getElementById('modalBtnBookSourceLabel');
+    const btnBookSourceConfig = document.getElementById('btnBookSourceConfig');
     const modalOriginalTitle = document.getElementById('modalOriginalTitle');
     const modalOriginalTitleText = document.getElementById('modalOriginalTitleText');
     const btnToggleOrigDesc = document.getElementById('btnToggleOrigDesc');
@@ -1723,6 +1743,152 @@
     }
 
     // =========================================
+    // Configurable Legal Open Sources & Custom URL Engine
+    // =========================================
+    function isSafeHttpUrl(url) {
+        return /^https?:\/\/\S+/i.test(String(url || '').trim());
+    }
+
+    function getBookSearchConfig() {
+        const fallback = { active: 'archive', customName: '', customUrl: '' };
+        const saved = loadFromStorage(STORAGE_BOOK_SEARCH_SOURCE, null);
+        if (!saved || typeof saved !== 'object') return fallback;
+        const cfg = {
+            active: String(saved.active || 'archive'),
+            customName: String(saved.customName || '').trim(),
+            customUrl: String(saved.customUrl || '').trim()
+        };
+        if (cfg.active === 'custom' && !isSafeHttpUrl(cfg.customUrl)) {
+            cfg.active = 'archive';
+        }
+        return cfg;
+    }
+
+    function buildBookSearchUrl(query, sourceOverride = null) {
+        const q = String(query || '').trim();
+        const cfg = getBookSearchConfig();
+        const key = sourceOverride || cfg.active;
+        if (key === 'custom' && isSafeHttpUrl(cfg.customUrl)) {
+            const encoded = encodeURIComponent(q);
+            if (/\{query\}/i.test(cfg.customUrl)) {
+                return cfg.customUrl.replace(/\{query\}/gi, encoded);
+            }
+            const sep = cfg.customUrl.includes('?') ? '&' : '?';
+            return `${cfg.customUrl}${sep}q=${encoded}`;
+        }
+        const src = BOOK_SEARCH_SOURCES[key] || BOOK_SEARCH_SOURCES.archive;
+        return src.buildUrl(q);
+    }
+
+    function getActiveBookSourceLabel() {
+        const cfg = getBookSearchConfig();
+        if (cfg.active === 'custom' && isSafeHttpUrl(cfg.customUrl)) {
+            return cfg.customName || 'Nguồn riêng';
+        }
+        return (BOOK_SEARCH_SOURCES[cfg.active] || BOOK_SEARCH_SOURCES.archive).name;
+    }
+
+    function updateModalBookSearchLinks(primaryTitle, origTitle) {
+        const cfg = getBookSearchConfig();
+        const label = getActiveBookSourceLabel();
+
+        if (modalBtnAnnaArchive) {
+            modalBtnAnnaArchive.href = buildBookSearchUrl(primaryTitle);
+            modalBtnAnnaArchive.title = `Tìm file sách trên ${label}`;
+        }
+        if (modalBtnBookSourceLabel) {
+            modalBtnBookSourceLabel.textContent = `Tìm File Sách (${label})`;
+        }
+        if (modalBtnAnnaArchiveEn) {
+            if (origTitle && origTitle.toLowerCase() !== primaryTitle.toLowerCase()) {
+                modalBtnAnnaArchiveEn.href = buildBookSearchUrl(origTitle);
+                modalBtnAnnaArchiveEn.title = `Tìm bản gốc tiếng Anh trên ${label}`;
+                modalBtnAnnaArchiveEn.style.display = 'inline-flex';
+            } else {
+                modalBtnAnnaArchiveEn.style.display = 'none';
+            }
+        }
+
+        const quickArchive = document.getElementById('quickSrcArchive');
+        const quickGutenberg = document.getElementById('quickSrcGutenberg');
+        const quickGoogleBooks = document.getElementById('quickSrcGoogleBooks');
+        if (quickArchive) quickArchive.href = buildBookSearchUrl(primaryTitle, 'archive');
+        if (quickGutenberg) quickGutenberg.href = buildBookSearchUrl(origTitle || primaryTitle, 'gutenberg');
+        if (quickGoogleBooks) quickGoogleBooks.href = buildBookSearchUrl(primaryTitle, 'google_books');
+
+        const customDefaultBtn = document.getElementById('btnDefaultCustomBookSource');
+        const hasCustom = isSafeHttpUrl(cfg.customUrl);
+        if (customDefaultBtn) {
+            customDefaultBtn.style.display = hasCustom ? 'inline-block' : 'none';
+            customDefaultBtn.textContent = cfg.customName || 'Nguồn riêng';
+        }
+        document.querySelectorAll('.book-source-default-btn[data-source-id]').forEach((btn) => {
+            btn.classList.toggle('active', btn.dataset.sourceId === cfg.active);
+        });
+        const nameInput = document.getElementById('customBookSearchName');
+        const urlInput = document.getElementById('customBookSearchUrl');
+        if (nameInput) nameInput.value = cfg.customName;
+        if (urlInput) urlInput.value = cfg.customUrl;
+    }
+
+    function bindBookSearchSourceEvents() {
+        const panel = document.getElementById('bookSourcePanel');
+        btnBookSourceConfig?.addEventListener('click', () => {
+            if (!panel) return;
+            const willOpen = panel.style.display === 'none';
+            panel.style.display = willOpen ? 'flex' : 'none';
+            if (willOpen && currentModalPrimarySearch) {
+                updateModalBookSearchLinks(currentModalPrimarySearch, currentModalOrigSearch);
+            }
+        });
+
+        document.querySelectorAll('.book-source-default-btn[data-source-id]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const sid = btn.dataset.sourceId;
+                const cfg = getBookSearchConfig();
+                if (sid === 'custom' && !isSafeHttpUrl(cfg.customUrl)) {
+                    showToast('⚠️ Hãy nhập URL hợp lệ bên dưới trước khi chọn Nguồn riêng');
+                    return;
+                }
+                cfg.active = sid;
+                saveToStorage(STORAGE_BOOK_SEARCH_SOURCE, cfg);
+                updateModalBookSearchLinks(currentModalPrimarySearch, currentModalOrigSearch);
+                showToast(`⭐ Đã đặt mặc định nguồn: ${getActiveBookSourceLabel()}`);
+            });
+        });
+
+        document.getElementById('btnSaveCustomBookSource')?.addEventListener('click', () => {
+            const nameEl = document.getElementById('customBookSearchName');
+            const urlEl = document.getElementById('customBookSearchUrl');
+            const customName = (nameEl?.value || '').trim().slice(0, 40);
+            const customUrl = (urlEl?.value || '').trim();
+            if (!isSafeHttpUrl(customUrl)) {
+                showToast('⚠️ URL phải bắt đầu bằng https:// hoặc http://');
+                urlEl?.focus();
+                return;
+            }
+            const cfg = { active: 'custom', customName, customUrl };
+            saveToStorage(STORAGE_BOOK_SEARCH_SOURCE, cfg);
+            updateModalBookSearchLinks(currentModalPrimarySearch, currentModalOrigSearch);
+            showToast(`💾 Đã lưu & đặt mặc định: ${customName || 'Nguồn riêng'}`);
+        });
+
+        document.getElementById('btnResetBookSource')?.addEventListener('click', () => {
+            const prev = getBookSearchConfig();
+            const cfg = { active: 'archive', customName: prev.customName, customUrl: prev.customUrl };
+            saveToStorage(STORAGE_BOOK_SEARCH_SOURCE, cfg);
+            updateModalBookSearchLinks(currentModalPrimarySearch, currentModalOrigSearch);
+            showToast('↺ Đã đặt lại nguồn mặc định: Internet Archive');
+        });
+
+        window.addEventListener('plainreader:synced', () => {
+            if (currentModalPrimarySearch) {
+                updateModalBookSearchLinks(currentModalPrimarySearch, currentModalOrigSearch);
+            }
+        });
+    }
+
+    // =========================================
     // Book Modal
     // =========================================
     async function openBookModal(book) {
@@ -1844,25 +2010,17 @@
             : `https://openlibrary.org/search?q=${encodeURIComponent((originalTitle || displayTitle) + ' ' + (book.author || ''))}`;
         modalBtnOpenLibrary.href = olUrl;
 
-        // Anna's Archive search link (using working .gl mirror and ?q=...&check=1 syntax)
+        // Configurable Legal Open Sources & Custom URL links
         const primarySearchTitle = (displayTitle || book.title || '').trim();
-        const cleanAnnaTitle = primarySearchTitle.replace(/[\(\[\{].*?[\)\]\}]/g, '').trim() || primarySearchTitle;
-        const annaQuery = encodeURIComponent(cleanAnnaTitle).replace(/%20/g, '+');
-        if (modalBtnAnnaArchive) {
-            modalBtnAnnaArchive.href = `https://annas-archive.gl/search?q=${annaQuery}&check=1`;
-        }
-
-        // Optional link for original English title if different
-        if (modalBtnAnnaArchiveEn) {
-            if (originalTitle && originalTitle.toLowerCase() !== cleanAnnaTitle.toLowerCase()) {
-                const cleanOrigTitle = originalTitle.replace(/[\(\[\{].*?[\)\]\}]/g, '').trim() || originalTitle;
-                const origQuery = encodeURIComponent(cleanOrigTitle).replace(/%20/g, '+');
-                modalBtnAnnaArchiveEn.href = `https://annas-archive.gl/search?q=${origQuery}&check=1`;
-                modalBtnAnnaArchiveEn.style.display = 'inline-flex';
-            } else {
-                modalBtnAnnaArchiveEn.style.display = 'none';
-            }
-        }
+        const cleanPrimaryTitle = primarySearchTitle.replace(/[\(\[\{].*?[\)\]\}]/g, '').trim() || primarySearchTitle;
+        const cleanOrigTitle = originalTitle
+            ? (originalTitle.replace(/[\(\[\{].*?[\)\]\}]/g, '').trim() || originalTitle)
+            : '';
+        currentModalPrimarySearch = cleanPrimaryTitle;
+        currentModalOrigSearch = cleanOrigTitle;
+        const bookSourcePanel = document.getElementById('bookSourcePanel');
+        if (bookSourcePanel) bookSourcePanel.style.display = 'none';
+        updateModalBookSearchLinks(cleanPrimaryTitle, cleanOrigTitle);
 
         // Goodreads search link
         if (modalBtnGoodreads) {
@@ -12173,6 +12331,7 @@ Trả về duy nhất định dạng JSON thuần không có markdown code block
         getGeminiKey: () => localStorage.getItem(STORAGE_GEMINI_KEY) || DEFAULT_GEMINI_KEY
     };
 
+    bindBookSearchSourceEvents();
     renderSearchHistoryDatalist();
 
 })();
