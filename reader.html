@@ -19,7 +19,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <link rel="stylesheet" href="style.css?v=26.0">
+    <link rel="stylesheet" href="style.css?v=27.0">
     <script>
         (function() {
             try {
@@ -141,7 +141,7 @@
                     <img src="icon.png" alt="PlainReader" class="upload-brand-icon">
                 </div>
                 <h2>Kéo thả file vào đây</h2>
-                <p class="upload-subtitle">hoặc nhấn để chọn file từ máy tính</p>
+                <p class="upload-subtitle">hoặc nhấn để chọn file — tự động lưu &amp; đồng bộ qua Cloudflare R2</p>
                 <div class="supported-formats">
                     <span class="format-badge epub">EPUB</span>
                     <span class="format-badge pdf">PDF</span>
@@ -163,9 +163,9 @@
                     <p>Ẩn/hiện từng chương theo ý muốn qua sidebar</p>
                 </div>
                 <div class="feature-card">
-                    <div class="feature-icon">🔒</div>
-                    <h3>Bảo mật</h3>
-                    <p>Xử lý hoàn toàn trên trình duyệt, không tải lên server</p>
+                    <div class="feature-icon">☁️</div>
+                    <h3>Đồng bộ Cloud R2</h3>
+                    <p>Lưu trữ an toàn trên R2 riêng tư, đọc offline trên iPhone &amp; PC</p>
                 </div>
             </div>
         </div>
@@ -200,6 +200,7 @@
                 <span id="readPercentBadge">0%</span>
             </div>
         </div>
+        <div id="cloudUploadBanner" class="cloud-upload-banner" style="display:none;"></div>
         <div class="tts-bar" id="ttsBar">
             <div class="tts-bar-left">
                 <button type="button" id="btnTtsToggle" class="tts-btn primary" title="Nghe đọc AI tự động (Edge / Google Neural TTS)">
@@ -250,6 +251,47 @@
         </button>
     </main>
 
+    <!-- Edit Book Metadata Dialog -->
+    <dialog id="bookEditDialog" class="book-edit-dialog">
+        <form method="dialog" class="book-edit-form" id="bookEditForm">
+            <div class="book-edit-header">
+                <h3>✏️ Quản lý thông tin sách</h3>
+                <button type="button" id="btnCloseBookEdit" class="tts-btn" aria-label="Đóng">✕</button>
+            </div>
+            <div class="book-edit-field">
+                <label for="editBookTitle">Tên sách</label>
+                <input type="text" id="editBookTitle" maxlength="200" required>
+            </div>
+            <div class="book-edit-field">
+                <label for="editBookAuthor">Tác giả</label>
+                <input type="text" id="editBookAuthor" maxlength="140" placeholder="Ví dụ: Dale Carnegie">
+            </div>
+            <div class="book-edit-row">
+                <div class="book-edit-field">
+                    <label for="editBookStatus">Trạng thái</label>
+                    <select id="editBookStatus">
+                        <option value="unread">🆕 Chưa đọc</option>
+                        <option value="reading">📖 Đang đọc</option>
+                        <option value="finished">✅ Đã xong</option>
+                    </select>
+                </div>
+                <div class="book-edit-field">
+                    <label for="editBookTags">Thẻ / Kệ (cách nhau dấu phẩy)</label>
+                    <input type="text" id="editBookTags" placeholder="kinh-te, tam-ly">
+                </div>
+            </div>
+            <div id="editBookCloudInfo" class="book-edit-cloud-info"></div>
+            <div class="book-edit-actions">
+                <button type="button" id="btnDownloadOriginalBook" class="tts-btn">⬇️ Tải file gốc</button>
+                <button type="button" id="btnSaveBookEdit" class="tts-btn primary">💾 Lưu thay đổi</button>
+            </div>
+            <div class="book-edit-danger-zone">
+                <button type="button" id="btnDeleteLocalBook" class="tts-btn">🧹 Xóa bản cache trên máy</button>
+                <button type="button" id="btnDeleteCloudBook" class="tts-btn danger">🗑️ Xóa khỏi Cloud R2</button>
+            </div>
+        </form>
+    </dialog>
+
     <!-- Footer -->
     <footer id="appFooter">
         <p>PlainReader — Đọc EPUB & PDF dưới dạng văn bản thuần túy</p>
@@ -258,7 +300,7 @@
     <!-- Libraries -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="sync.js?v=26.0"></script>
-    <script src="app.js?v=26.0"></script>
+    <script src="sync.js?v=27.0"></script>
+    <script src="app.js?v=27.0"></script>
 </body>
 </html>

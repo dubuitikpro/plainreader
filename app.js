@@ -28,6 +28,8 @@
     const chapterNavTop = document.getElementById('chapterNavTop');
     const chapterNavBottom = document.getElementById('chapterNavBottom');
     const ttsEngineStatus = document.getElementById('ttsEngineStatus');
+    const cloudUploadBanner = document.getElementById('cloudUploadBanner');
+    const bookEditDialog = document.getElementById('bookEditDialog');
 
     // Sidebar elements
     const sidebar = document.getElementById('sidebar');
@@ -54,9 +56,21 @@
     let viewMode = localStorage.getItem('plainreader-viewmode') === 'all' ? 'all' : 'single';
     let activeChapterIndex = 0;
 
-    // IndexedDB Shelf Constants
+    // IndexedDB & Cloud R2 Shelf Constants
     const BOOKS_DB_NAME = 'PlainReaderBooksDB';
     const BOOKS_STORE_NAME = 'books';
+    const BOOKS_API_BASE = 'https://plainreader-sync.dinoleeht2m.workers.dev/books';
+    let cloudBooksCatalog = [];
+    let cloudTotalBytes = 0;
+    let cloudMaxBytes = 9 * 1024 * 1024 * 1024;
+    let shelfSearchQuery = '';
+    let shelfStatusFilter = 'all';
+    let shelfTagFilter = '';
+    let shelfSortBy = 'recent';
+    let lastParsedBookMeta = null;
+    let editingBookId = null;
+    let cloudUploadTimer = null;
+    let shelfBooksCache = [];
 
     // TTS & Synced Progress State
     const STORAGE_READER_PROGRESS = 'plainreader-reader-progress';
@@ -510,6 +524,7 @@
 
         try {
             chapters = [];
+            lastParsedBookMeta = null;
 
             if (ext === 'epub') {
                 chapters = await parseEpub(file);
@@ -522,10 +537,27 @@
 
             await sleep(200);
 
+            const bookId = 'reader_' + file.name.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 64);
+            const parsedTitle = (lastParsedBookMeta && lastParsedBookMeta.title)
+                ? lastParsedBookMeta.title
+                : file.name.replace(/\.[^.]+$/, '');
+            const parsedAuthor = (lastParsedBookMeta && lastParsedBookMeta.author) || '';
+            const parsedCover = (lastParsedBookMeta && lastParsedBookMeta.coverDataUrl) || '';
+
+            const existingLocal = await getBookFromShelfById(bookId);
+            const existingCloud = cloudBooksCatalog.find((b) => b && b.id === bookId);
+            const mergedTags = (existingLocal && Array.isArray(existingLocal.tags) && existingLocal.tags.length)
+                ? existingLocal.tags
+                : ((existingCloud && Array.isArray(existingCloud.tags)) ? existingCloud.tags : []);
+            const mergedStatus = (existingLocal && existingLocal.status)
+                || (existingCloud && existingCloud.status)
+                || 'unread';
+
             fileNameEl.textContent = file.name;
             currentFileMeta = {
-                id: 'reader_' + file.name.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 64),
-                title: file.name.replace(/\.[^.]+$/, ''),
+                id: bookId,
+                title: parsedTitle,
+                author: parsedAuthor,
                 format: ext.toUpperCase()
             };
             activeChapterIndex = 0;
@@ -533,9 +565,16 @@
             await saveBookToShelf({
                 id: currentFileMeta.id,
                 title: currentFileMeta.title,
+                author: parsedAuthor || existingLocal?.author || existingCloud?.author || '',
+                coverDataUrl: parsedCover || existingLocal?.coverDataUrl || existingCloud?.coverDataUrl || '',
                 fileName: file.name,
                 format: currentFileMeta.format,
+                size: file.size || 0,
+                chaptersCount: chapters.length,
+                tags: mergedTags,
+                status: mergedStatus,
                 chapters: chapters,
+                addedAt: existingLocal?.addedAt || existingCloud?.uploadedAt || Date.now(),
                 lastOpenedAt: Date.now()
             });
 
@@ -553,6 +592,17 @@
             hideLoading();
             showReader();
             restoreSavedReadingPosition();
+
+            uploadBookToCloudR2(bookId, file, {
+                title: currentFileMeta.title,
+                author: parsedAuthor || existingCloud?.author || '',
+                fileName: file.name,
+                format: currentFileMeta.format,
+                chaptersCount: chapters.length,
+                tags: mergedTags,
+                status: mergedStatus,
+                coverDataUrl: parsedCover || existingCloud?.coverDataUrl || ''
+            });
         } catch (err) {
             hideLoading();
             console.error('Error processing file:', err);
@@ -614,6 +664,9 @@
 
                 // Try to find and parse TOC (NCX or NAV)
                 tocTitles = await parseToc(zip, opfDoc, manifest, opfDir);
+
+                // Extract EPUB metadata (title, author, resized cover thumbnail)
+                lastParsedBookMeta = await extractEpubMetadata(zip, opfDoc, manifest, opfDir);
 
                 // Read spine order
                 const spineItems = opfDoc.querySelectorAll('spine itemref');
@@ -686,6 +739,86 @@
         }
 
         return result;
+    }
+
+    async function resizeImageToCoverDataUrl(blob) {
+        try {
+            const url = URL.createObjectURL(blob);
+            try {
+                const img = await new Promise((resolve, reject) => {
+                    const im = new Image();
+                    im.onload = () => resolve(im);
+                    im.onerror = () => reject(new Error('Image load error'));
+                    im.src = url;
+                });
+                const maxW = 160;
+                const maxH = 220;
+                const ratio = Math.min(maxW / Math.max(1, img.width), maxH / Math.max(1, img.height), 1);
+                const w = Math.max(1, Math.round(img.width * ratio));
+                const h = Math.max(1, Math.round(img.height * ratio));
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return '';
+                ctx.drawImage(img, 0, 0, w, h);
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+                return dataUrl.length <= 35000 ? dataUrl : '';
+            } finally {
+                URL.revokeObjectURL(url);
+            }
+        } catch (e) {
+            return '';
+        }
+    }
+
+    async function extractEpubMetadata(zip, opfDoc, manifest, opfDir) {
+        const meta = { title: '', author: '', coverDataUrl: '' };
+        try {
+            const titleEl = opfDoc.querySelector('metadata title, title');
+            if (titleEl && titleEl.textContent) {
+                meta.title = titleEl.textContent.trim().slice(0, 200);
+            }
+            const creatorEl = opfDoc.querySelector('metadata creator, creator');
+            if (creatorEl && creatorEl.textContent) {
+                meta.author = creatorEl.textContent.trim().slice(0, 140);
+            }
+
+            let coverHref = '';
+            const coverMeta = opfDoc.querySelector('metadata meta[name="cover"], meta[name="cover"]');
+            const coverId = coverMeta ? coverMeta.getAttribute('content') : '';
+            if (coverId && manifest[coverId] && manifest[coverId].href) {
+                coverHref = manifest[coverId].href;
+            }
+            if (!coverHref) {
+                const items = opfDoc.querySelectorAll('manifest item');
+                for (const item of items) {
+                    const props = (item.getAttribute('properties') || '').toLowerCase();
+                    if (props.includes('cover-image')) {
+                        coverHref = item.getAttribute('href') || '';
+                        break;
+                    }
+                }
+            }
+            if (!coverHref) {
+                for (const [id, entry] of Object.entries(manifest)) {
+                    if (entry && String(entry.mediaType || '').startsWith('image/') && /cover/i.test(id + ' ' + entry.href)) {
+                        coverHref = entry.href;
+                        break;
+                    }
+                }
+            }
+
+            if (coverHref) {
+                const cleanHref = decodeURIComponent(coverHref.split('#')[0]);
+                const zipEntry = zip.file(opfDir + cleanHref) || zip.file(cleanHref);
+                if (zipEntry) {
+                    const blob = await zipEntry.async('blob');
+                    meta.coverDataUrl = await resizeImageToCoverDataUrl(blob);
+                }
+            }
+        } catch (e) {}
+        return meta;
     }
 
     /**
@@ -1113,8 +1246,43 @@
     }
 
     // =========================================
-    // IndexedDB Offline Book Shelf
+    // IndexedDB & Cloudflare R2 Ebook Library Manager
     // =========================================
+    function formatBytes(bytes) {
+        const b = Number(bytes) || 0;
+        if (b < 1024) return b + ' B';
+        if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+        if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(2) + ' MB';
+        return (b / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    }
+
+    function encodeMetaHeader(obj) {
+        const bytes = new TextEncoder().encode(JSON.stringify(obj || {}));
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin);
+    }
+
+    function showCloudBanner(msg, isError = false, autoHideMs = 0) {
+        if (!cloudUploadBanner) return;
+        if (cloudUploadTimer) {
+            clearTimeout(cloudUploadTimer);
+            cloudUploadTimer = null;
+        }
+        if (!msg) {
+            cloudUploadBanner.style.display = 'none';
+            return;
+        }
+        cloudUploadBanner.textContent = msg;
+        cloudUploadBanner.classList.toggle('is-error', Boolean(isError));
+        cloudUploadBanner.style.display = 'block';
+        if (autoHideMs > 0) {
+            cloudUploadTimer = setTimeout(() => {
+                cloudUploadBanner.style.display = 'none';
+            }, autoHideMs);
+        }
+    }
+
     function openBooksDb() {
         return new Promise((resolve, reject) => {
             if (typeof indexedDB === 'undefined') {
@@ -1133,13 +1301,31 @@
         });
     }
 
+    async function getBookFromShelfById(bookId) {
+        try {
+            const db = await openBooksDb();
+            const item = await new Promise((resolve, reject) => {
+                const tx = db.transaction(BOOKS_STORE_NAME, 'readonly');
+                const req = tx.objectStore(BOOKS_STORE_NAME).get(bookId);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => reject(req.error);
+            });
+            db.close();
+            return item;
+        } catch (e) {
+            return null;
+        }
+    }
+
     async function saveBookToShelf(bookRecord) {
         try {
+            const existing = await getBookFromShelfById(bookRecord.id);
             const db = await openBooksDb();
             await new Promise((resolve, reject) => {
                 const tx = db.transaction(BOOKS_STORE_NAME, 'readwrite');
                 const store = tx.objectStore(BOOKS_STORE_NAME);
-                const cleanChapters = (bookRecord.chapters || []).map((c) => ({
+                const sourceChapters = Array.isArray(bookRecord.chapters) ? bookRecord.chapters : (existing?.chapters || []);
+                const cleanChapters = sourceChapters.map((c) => ({
                     id: c.id,
                     title: c.title,
                     content: c.content,
@@ -1147,12 +1333,20 @@
                 }));
                 store.put({
                     id: bookRecord.id,
-                    title: bookRecord.title,
-                    fileName: bookRecord.fileName,
-                    format: bookRecord.format,
+                    title: bookRecord.title || existing?.title || 'Sách không tên',
+                    author: bookRecord.author !== undefined ? bookRecord.author : (existing?.author || ''),
+                    coverDataUrl: bookRecord.coverDataUrl || existing?.coverDataUrl || '',
+                    fileName: bookRecord.fileName || existing?.fileName || '',
+                    format: bookRecord.format || existing?.format || 'EPUB',
+                    size: bookRecord.size !== undefined ? bookRecord.size : (existing?.size || 0),
+                    chaptersCount: bookRecord.chaptersCount || cleanChapters.length || existing?.chaptersCount || 0,
+                    tags: Array.isArray(bookRecord.tags) ? bookRecord.tags : (existing?.tags || []),
+                    status: bookRecord.status || existing?.status || 'unread',
+                    r2Key: bookRecord.r2Key || existing?.r2Key || '',
+                    uploadedAt: bookRecord.uploadedAt || existing?.uploadedAt || existing?.addedAt || Date.now(),
                     chapters: cleanChapters,
-                    addedAt: bookRecord.addedAt || Date.now(),
-                    lastOpenedAt: Date.now()
+                    addedAt: bookRecord.addedAt || existing?.addedAt || Date.now(),
+                    lastOpenedAt: bookRecord.lastOpenedAt || Date.now()
                 });
                 tx.oncomplete = () => resolve();
                 tx.onerror = () => reject(tx.error);
@@ -1190,6 +1384,214 @@
         } catch (e) {}
     }
 
+    async function fetchCloudBooksCatalog(silent = true) {
+        const pin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+        if (!pin) {
+            cloudBooksCatalog = [];
+            cloudTotalBytes = 0;
+            return [];
+        }
+        try {
+            const res = await fetch(BOOKS_API_BASE + '?t=' + Date.now(), {
+                headers: { 'X-Sync-Pin': pin }
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            cloudBooksCatalog = Array.isArray(data.books) ? data.books : [];
+            cloudTotalBytes = Number(data.totalBytes) || 0;
+            cloudMaxBytes = Number(data.maxBytes) || (9 * 1024 * 1024 * 1024);
+            renderSavedBooksShelf();
+            return cloudBooksCatalog;
+        } catch (err) {
+            if (!silent) showCloudBanner('⚠️ Không tải được danh sách Cloud R2: ' + err.message, true, 5000);
+            return cloudBooksCatalog;
+        }
+    }
+
+    async function uploadBookToCloudR2(bookId, file, meta) {
+        const pin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+        if (!pin) {
+            showCloudBanner('💡 Nhập Sync PIN để tự động lưu sách lên Cloudflare R2', false, 5000);
+            return;
+        }
+        showCloudBanner(`☁️ Đang lưu "${meta.title}" (${formatBytes(file.size)}) lên Cloudflare R2...`);
+        try {
+            const res = await fetch(`${BOOKS_API_BASE}/${encodeURIComponent(bookId)}`, {
+                method: 'PUT',
+                headers: {
+                    'X-Sync-Pin': pin,
+                    'X-Book-Meta': encodeMetaHeader(meta)
+                },
+                body: file
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.error || ('HTTP ' + res.status));
+            }
+            if (data.book) {
+                const idx = cloudBooksCatalog.findIndex((b) => b.id === data.book.id);
+                if (idx >= 0) cloudBooksCatalog[idx] = data.book;
+                else cloudBooksCatalog.unshift(data.book);
+                cloudTotalBytes = Number(data.totalBytes) || cloudTotalBytes;
+                cloudMaxBytes = Number(data.maxBytes) || cloudMaxBytes;
+                await saveBookToShelf({
+                    id: bookId,
+                    r2Key: data.book.r2Key,
+                    uploadedAt: data.book.uploadedAt,
+                    size: data.book.size
+                });
+            }
+            showCloudBanner(`✅ Đã lưu an toàn trên Cloudflare R2 (${formatBytes(file.size)})`, false, 4500);
+            if (uploadSection.style.display !== 'none') renderSavedBooksShelf();
+        } catch (err) {
+            showCloudBanner('⚠️ Lỗi lưu lên R2: ' + err.message, true, 6500);
+        }
+    }
+
+    async function downloadAndOpenCloudBook(cloudBook) {
+        const pin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+        if (!pin) {
+            alert('Hãy nhập Sync PIN trước để tải sách từ Cloudflare R2.');
+            return;
+        }
+        showLoading(`Đang tải "${cloudBook.title}" từ Cloudflare R2...`);
+        setProgress(15);
+        try {
+            const res = await fetch(`${BOOKS_API_BASE}/${encodeURIComponent(cloudBook.id)}`, {
+                headers: { 'X-Sync-Pin': pin }
+            });
+            if (!res.ok) {
+                const errJson = await res.json().catch(() => ({}));
+                throw new Error(errJson.error || ('HTTP ' + res.status));
+            }
+            const blob = await res.blob();
+            const ext = String(cloudBook.format || 'EPUB').toLowerCase() === 'pdf' ? 'pdf' : 'epub';
+            const fName = cloudBook.fileName || (cloudBook.title + '.' + ext);
+            const file = new File([blob], fName, { type: blob.type || (ext === 'pdf' ? 'application/pdf' : 'application/epub+zip') });
+
+            chapters = ext === 'pdf' ? await parsePdf(file) : await parseEpub(file);
+            fileNameEl.textContent = fName;
+            currentFileMeta = {
+                id: cloudBook.id,
+                title: cloudBook.title || fName.replace(/\.[^.]+$/, ''),
+                author: cloudBook.author || '',
+                format: ext.toUpperCase()
+            };
+            activeChapterIndex = 0;
+
+            await saveBookToShelf({
+                id: cloudBook.id,
+                title: currentFileMeta.title,
+                author: cloudBook.author || '',
+                coverDataUrl: cloudBook.coverDataUrl || (lastParsedBookMeta?.coverDataUrl || ''),
+                fileName: fName,
+                format: ext.toUpperCase(),
+                size: blob.size || cloudBook.size || 0,
+                chaptersCount: chapters.length,
+                tags: Array.isArray(cloudBook.tags) ? cloudBook.tags : [],
+                status: cloudBook.status || 'unread',
+                r2Key: cloudBook.r2Key || '',
+                uploadedAt: cloudBook.uploadedAt || Date.now(),
+                chapters: chapters,
+                lastOpenedAt: Date.now()
+            });
+
+            const savedRec = getCurrentBookRecord();
+            if (savedRec && typeof savedRec.chapterIndex === 'number' && chapters[savedRec.chapterIndex]) {
+                activeChapterIndex = savedRec.chapterIndex;
+            }
+            renderChapterList('');
+            renderReaderContent();
+            updateSidebarToggleIndicator();
+            setProgress(100);
+            await sleep(200);
+            hideLoading();
+            showReader();
+            restoreSavedReadingPosition();
+            showCloudBanner('☁️ Đã tải từ R2 và lưu cache offline trên máy', false, 4000);
+        } catch (err) {
+            hideLoading();
+            alert('Không thể tải sách từ R2: ' + err.message);
+        }
+    }
+
+    async function updateBookMetadata(bookId, patch, silent = false) {
+        const localBook = await getBookFromShelfById(bookId);
+        if (localBook) {
+            await saveBookToShelf({ ...localBook, ...patch });
+        }
+        const pin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+        const cloudIdx = cloudBooksCatalog.findIndex((b) => b.id === bookId);
+        if (pin && cloudIdx >= 0) {
+            try {
+                const res = await fetch(`${BOOKS_API_BASE}/${encodeURIComponent(bookId)}`, {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Sync-Pin': pin
+                    },
+                    body: JSON.stringify(patch)
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.book) {
+                    cloudBooksCatalog[cloudIdx] = data.book;
+                } else if (!res.ok && !silent) {
+                    throw new Error(data.error || ('HTTP ' + res.status));
+                }
+            } catch (err) {
+                if (!silent) alert('Lỗi cập nhật Cloud R2: ' + err.message);
+            }
+        }
+        renderSavedBooksShelf();
+    }
+
+    async function deleteBookEverywhere(bookId, scope) {
+        if (scope === 'cloud') {
+            const pin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+            if (pin) {
+                const res = await fetch(`${BOOKS_API_BASE}/${encodeURIComponent(bookId)}`, {
+                    method: 'DELETE',
+                    headers: { 'X-Sync-Pin': pin }
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    alert('Không thể xóa trên Cloud R2: ' + (data.error || ('HTTP ' + res.status)));
+                    return false;
+                }
+                cloudBooksCatalog = cloudBooksCatalog.filter((b) => b.id !== bookId);
+                cloudTotalBytes = Number(data.totalBytes) || 0;
+            }
+        }
+        await deleteBookFromShelf(bookId);
+        renderSavedBooksShelf();
+        return true;
+    }
+
+    async function downloadOriginalFromCloud(book) {
+        const pin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+        if (!pin) {
+            alert('Hãy nhập Sync PIN để tải file gốc từ Cloud R2.');
+            return;
+        }
+        try {
+            const res = await fetch(`${BOOKS_API_BASE}/${encodeURIComponent(book.id)}`, {
+                headers: { 'X-Sync-Pin': pin }
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = book.fileName || (book.title + '.' + String(book.format || 'epub').toLowerCase());
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 3000);
+        } catch (err) {
+            alert('Không tải được file gốc: ' + err.message);
+        }
+    }
+
     async function openSavedBook(book) {
         if (!book || !Array.isArray(book.chapters)) return;
         chapters = book.chapters.map((c) => ({
@@ -1201,6 +1603,7 @@
         currentFileMeta = {
             id: book.id,
             title: book.title,
+            author: book.author || '',
             format: book.format || 'EPUB'
         };
         fileNameEl.textContent = book.fileName || (book.title + '.' + String(currentFileMeta.format).toLowerCase());
@@ -1212,7 +1615,7 @@
             activeChapterIndex = 0;
         }
 
-        await saveBookToShelf(book);
+        await saveBookToShelf({ ...book, lastOpenedAt: Date.now() });
         renderChapterList('');
         renderReaderContent();
         updateSidebarToggleIndicator();
@@ -1220,58 +1623,335 @@
         restoreSavedReadingPosition();
     }
 
-    async function renderSavedBooksShelf() {
-        if (!savedBooksShelf) return;
-        const books = await loadBooksFromShelf();
-        if (!books.length) {
-            savedBooksShelf.style.display = 'none';
-            savedBooksShelf.innerHTML = '';
+    function openBookEditDialog(book) {
+        if (!bookEditDialog || !book) return;
+        editingBookId = book.id;
+        const titleInput = document.getElementById('editBookTitle');
+        const authorInput = document.getElementById('editBookAuthor');
+        const statusSel = document.getElementById('editBookStatus');
+        const tagsInput = document.getElementById('editBookTags');
+        const infoEl = document.getElementById('editBookCloudInfo');
+        const btnDl = document.getElementById('btnDownloadOriginalBook');
+        const btnDelLocal = document.getElementById('btnDeleteLocalBook');
+        const btnDelCloud = document.getElementById('btnDeleteCloudBook');
+
+        if (titleInput) titleInput.value = book.title || '';
+        if (authorInput) authorInput.value = book.author || '';
+        if (statusSel) statusSel.value = book.status || 'unread';
+        if (tagsInput) tagsInput.value = Array.isArray(book.tags) ? book.tags.join(', ') : '';
+        if (infoEl) {
+            const locText = book.hasCloud && book.hasLocal
+                ? '☁️ Đã lưu trên Cloud R2 & cache trên máy'
+                : (book.hasCloud ? '☁️ Đang lưu trên Cloud R2 (chưa tải về máy này)' : '📱 Chỉ đang lưu cục bộ trên máy này');
+            infoEl.textContent = `${locText} • ${book.format} • ${formatBytes(book.size)}`;
+        }
+        if (btnDl) btnDl.style.display = book.hasCloud ? 'inline-flex' : 'none';
+        if (btnDelLocal) btnDelLocal.style.display = book.hasLocal ? 'inline-flex' : 'none';
+        if (btnDelCloud) btnDelCloud.style.display = book.hasCloud ? 'inline-flex' : 'none';
+
+        if (typeof bookEditDialog.showModal === 'function') {
+            bookEditDialog.showModal();
+        }
+    }
+
+    function getStatusBadgeLabel(status) {
+        if (status === 'finished') return '✅ Đã xong';
+        if (status === 'reading') return '📖 Đang đọc';
+        return '🆕 Chưa đọc';
+    }
+
+    function buildMergedShelfItems(localBooks, progressMap) {
+        const byId = new Map();
+        localBooks.forEach((b) => {
+            if (!b || !b.id) return;
+            byId.set(b.id, {
+                id: b.id,
+                hasLocal: true,
+                hasCloud: Boolean(b.r2Key),
+                localRef: b,
+                title: b.title || b.fileName || 'Sách không tên',
+                author: b.author || '',
+                coverDataUrl: b.coverDataUrl || '',
+                fileName: b.fileName || '',
+                format: b.format || 'EPUB',
+                size: b.size || 0,
+                chaptersCount: b.chaptersCount || (b.chapters ? b.chapters.length : 0),
+                tags: Array.isArray(b.tags) ? b.tags : [],
+                status: b.status || 'unread',
+                lastOpenedAt: b.lastOpenedAt || 0,
+                uploadedAt: b.uploadedAt || b.addedAt || 0
+            });
+        });
+
+        cloudBooksCatalog.forEach((c) => {
+            if (!c || !c.id) return;
+            const prev = byId.get(c.id);
+            if (prev) {
+                prev.hasCloud = true;
+                prev.cloudRef = c;
+                prev.title = c.title || prev.title;
+                prev.author = c.author || prev.author;
+                prev.coverDataUrl = c.coverDataUrl || prev.coverDataUrl;
+                prev.tags = Array.isArray(c.tags) && c.tags.length ? c.tags : prev.tags;
+                prev.status = c.status || prev.status;
+                prev.size = c.size || prev.size;
+                prev.chaptersCount = c.chaptersCount || prev.chaptersCount;
+                prev.uploadedAt = c.uploadedAt || prev.uploadedAt;
+            } else {
+                byId.set(c.id, {
+                    id: c.id,
+                    hasLocal: false,
+                    hasCloud: true,
+                    cloudRef: c,
+                    title: c.title || c.fileName || 'Sách trên Cloud',
+                    author: c.author || '',
+                    coverDataUrl: c.coverDataUrl || '',
+                    fileName: c.fileName || '',
+                    format: c.format || 'EPUB',
+                    size: c.size || 0,
+                    chaptersCount: c.chaptersCount || 0,
+                    tags: Array.isArray(c.tags) ? c.tags : [],
+                    status: c.status || 'unread',
+                    lastOpenedAt: c.updatedAt || c.uploadedAt || 0,
+                    uploadedAt: c.uploadedAt || 0
+                });
+            }
+        });
+
+        return Array.from(byId.values()).map((item) => {
+            const prog = progressMap[item.id] || {};
+            const pct = Math.min(100, Math.max(0, Number(prog.percent) || 0));
+            const effectiveStatus = item.status === 'finished' || pct >= 98
+                ? 'finished'
+                : (item.status === 'reading' || pct >= 3 ? 'reading' : 'unread');
+            return {
+                ...item,
+                status: effectiveStatus,
+                percent: pct,
+                chapterTitle: prog.chapterTitle || ''
+            };
+        });
+    }
+
+    function ensureShelfStructure() {
+        if (savedBooksShelf.dataset.initialized === '1') return;
+        savedBooksShelf.dataset.initialized = '1';
+        savedBooksShelf.innerHTML = `
+            <div class="saved-books-header">
+                <div>
+                    <h3 id="shelfTitleText">📚 Tủ sách Ebook Cloud</h3>
+                    <span class="saved-books-hint" id="shelfSubHint">Đồng bộ Cloudflare R2 &amp; cache offline trên máy</span>
+                </div>
+                <div class="shelf-header-actions">
+                    <button type="button" id="btnShelfRefreshCloud" class="tts-btn">🔄 Đồng bộ Cloud</button>
+                </div>
+            </div>
+            <div class="shelf-quota-wrap" id="shelfQuotaWrap" style="display:none;">
+                <div class="shelf-quota-top">
+                    <span id="shelfQuotaLabel">R2 Cloud: 0 MB / 9.00 GB</span>
+                    <span>Mức miễn phí $0 (&lt; 10 GB/tháng)</span>
+                </div>
+                <div class="shelf-quota-bar"><div class="shelf-quota-fill" id="shelfQuotaFill" style="width:0%"></div></div>
+            </div>
+            <div class="shelf-toolbar">
+                <input type="text" id="shelfSearchInput" class="shelf-search-input" placeholder="Tìm theo tên sách, tác giả, thẻ...">
+                <select id="shelfSortSelect" class="shelf-sort-select" title="Sắp xếp">
+                    <option value="recent">Mở gần đây</option>
+                    <option value="uploaded">Mới tải lên</option>
+                    <option value="title">Tên A-Z</option>
+                    <option value="progress">Tiến độ đọc</option>
+                </select>
+            </div>
+            <div class="shelf-filter-pills" id="shelfStatusPills">
+                <button type="button" class="shelf-pill active" data-status="all">Tất cả</button>
+                <button type="button" class="shelf-pill" data-status="reading">📖 Đang đọc</button>
+                <button type="button" class="shelf-pill" data-status="unread">🆕 Chưa đọc</button>
+                <button type="button" class="shelf-pill" data-status="finished">✅ Đã xong</button>
+            </div>
+            <div class="shelf-tag-row" id="shelfTagPills" style="display:none;"></div>
+            <div class="saved-books-grid" id="savedBooksGrid"></div>
+        `;
+
+        const searchEl = document.getElementById('shelfSearchInput');
+        if (searchEl) {
+            searchEl.addEventListener('input', () => {
+                shelfSearchQuery = searchEl.value.trim().toLowerCase();
+                renderShelfGridOnly();
+            });
+        }
+        const sortEl = document.getElementById('shelfSortSelect');
+        if (sortEl) {
+            sortEl.addEventListener('change', () => {
+                shelfSortBy = sortEl.value;
+                renderShelfGridOnly();
+            });
+        }
+        document.getElementById('shelfStatusPills')?.querySelectorAll('[data-status]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                shelfStatusFilter = btn.dataset.status || 'all';
+                document.getElementById('shelfStatusPills').querySelectorAll('[data-status]').forEach((b) => {
+                    b.classList.toggle('active', b === btn);
+                });
+                renderShelfGridOnly();
+            });
+        });
+        document.getElementById('btnShelfRefreshCloud')?.addEventListener('click', async () => {
+            const pin = (localStorage.getItem(STORAGE_SYNC_PIN) || '').trim();
+            if (!pin) {
+                const entered = window.prompt('Nhập Sync PIN PlainReader để đồng bộ Tủ Sách Cloud R2:', '');
+                if (!entered || !entered.trim()) return;
+                const clean = entered.trim();
+                if (window.PlainSync?.setPin) window.PlainSync.setPin(clean);
+                else localStorage.setItem(STORAGE_SYNC_PIN, clean);
+            }
+            await fetchCloudBooksCatalog(false);
+        });
+    }
+
+    function renderShelfGridOnly() {
+        const grid = document.getElementById('savedBooksGrid');
+        const tagRow = document.getElementById('shelfTagPills');
+        if (!grid) return;
+
+        const allTags = new Set();
+        shelfBooksCache.forEach((b) => (b.tags || []).forEach((t) => allTags.add(t)));
+        if (tagRow) {
+            if (allTags.size > 0) {
+                tagRow.style.display = 'flex';
+                tagRow.innerHTML = '';
+                const allBtn = document.createElement('button');
+                allBtn.type = 'button';
+                allBtn.className = 'shelf-pill' + (shelfTagFilter === '' ? ' active' : '');
+                allBtn.textContent = '# Tất cả thẻ';
+                allBtn.addEventListener('click', () => { shelfTagFilter = ''; renderShelfGridOnly(); });
+                tagRow.appendChild(allBtn);
+
+                Array.from(allTags).sort().forEach((tag) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'shelf-pill' + (shelfTagFilter === tag ? ' active' : '');
+                    btn.textContent = '#' + tag;
+                    btn.addEventListener('click', () => {
+                        shelfTagFilter = shelfTagFilter === tag ? '' : tag;
+                        renderShelfGridOnly();
+                    });
+                    tagRow.appendChild(btn);
+                });
+            } else {
+                tagRow.style.display = 'none';
+                tagRow.innerHTML = '';
+            }
+        }
+
+        const filtered = shelfBooksCache.filter((b) => {
+            if (shelfStatusFilter !== 'all' && b.status !== shelfStatusFilter) return false;
+            if (shelfTagFilter && !(b.tags || []).includes(shelfTagFilter)) return false;
+            if (shelfSearchQuery) {
+                const hay = [b.title, b.author, b.format, ...(b.tags || [])].join(' ').toLowerCase();
+                if (!hay.includes(shelfSearchQuery)) return false;
+            }
+            return true;
+        });
+
+        filtered.sort((a, b) => {
+            if (shelfSortBy === 'title') return a.title.localeCompare(b.title, 'vi');
+            if (shelfSortBy === 'progress') return b.percent - a.percent;
+            if (shelfSortBy === 'uploaded') return (b.uploadedAt || 0) - (a.uploadedAt || 0);
+            return (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0);
+        });
+
+        grid.innerHTML = '';
+        if (filtered.length === 0) {
+            grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-secondary);font-size:0.86rem;">Chưa có cuốn sách nào khớp bộ lọc. Hãy kéo thả file EPUB/PDF ở khung trên để lưu vào Tủ sách Cloud!</div>';
             return;
         }
-        const progressMap = loadReaderProgressMap();
-        savedBooksShelf.style.display = 'block';
-        savedBooksShelf.innerHTML = '';
 
-        const header = document.createElement('div');
-        header.className = 'saved-books-header';
-        header.innerHTML =
-            '<h3>📚 Kệ sách đã lưu trên máy (' + books.length + ')</h3>' +
-            '<span class="saved-books-hint">Mở lại ngay không cần tải lại file</span>';
-
-        const grid = document.createElement('div');
-        grid.className = 'saved-books-grid';
-
-        books.forEach((book) => {
-            const prog = progressMap[book.id] || {};
-            const pct = Math.min(100, Math.max(0, Number(prog.percent) || 0));
-            const chInfo = prog.chapterTitle
-                ? prog.chapterTitle
-                : (book.chapters ? book.chapters.length + ' chương' : '');
-
+        filtered.forEach((book) => {
             const card = document.createElement('div');
             card.className = 'saved-book-card';
 
-            const top = document.createElement('div');
-            top.className = 'saved-book-top';
+            const row = document.createElement('div');
+            row.className = 'saved-book-row';
+
+            if (book.coverDataUrl) {
+                const img = document.createElement('img');
+                img.className = 'saved-book-cover';
+                img.src = book.coverDataUrl;
+                img.alt = book.title;
+                row.appendChild(img);
+            } else {
+                const fb = document.createElement('div');
+                fb.className = 'saved-book-cover-fallback';
+                fb.innerHTML = `<span>${book.format}</span><span>📖</span>`;
+                row.appendChild(fb);
+            }
+
+            const body = document.createElement('div');
+            body.className = 'saved-book-body';
+
             const titleEl = document.createElement('div');
             titleEl.className = 'saved-book-title';
-            titleEl.textContent = book.title || book.fileName || 'Sách không tên';
-            const badgeEl = document.createElement('span');
-            badgeEl.className = 'saved-book-badge';
-            badgeEl.textContent = book.format || 'BOOK';
-            top.appendChild(titleEl);
-            top.appendChild(badgeEl);
+            titleEl.textContent = book.title;
+            body.appendChild(titleEl);
+
+            if (book.author) {
+                const authEl = document.createElement('div');
+                authEl.className = 'saved-book-author';
+                authEl.textContent = book.author;
+                body.appendChild(authEl);
+            }
+
+            const badges = document.createElement('div');
+            badges.className = 'saved-book-badges';
+            const cloudBadge = document.createElement('span');
+            if (book.hasCloud && book.hasLocal) {
+                cloudBadge.className = 'saved-book-cloud-badge is-synced';
+                cloudBadge.textContent = '☁️ Cloud + Máy';
+            } else if (book.hasCloud) {
+                cloudBadge.className = 'saved-book-cloud-badge is-cloud-only';
+                cloudBadge.textContent = '☁️ Trên Cloud';
+            } else {
+                cloudBadge.className = 'saved-book-cloud-badge';
+                cloudBadge.textContent = '📱 Trên máy';
+            }
+            const statusBadge = document.createElement('span');
+            statusBadge.className = 'saved-book-status-badge';
+            statusBadge.textContent = getStatusBadgeLabel(book.status);
+            badges.appendChild(cloudBadge);
+            badges.appendChild(statusBadge);
+            body.appendChild(badges);
+
+            if (book.tags && book.tags.length > 0) {
+                const tagWrap = document.createElement('div');
+                tagWrap.className = 'saved-book-tags';
+                book.tags.slice(0, 4).forEach((t) => {
+                    const span = document.createElement('span');
+                    span.className = 'saved-book-tag';
+                    span.textContent = '#' + t;
+                    tagWrap.appendChild(span);
+                });
+                body.appendChild(tagWrap);
+            }
+
+            row.appendChild(body);
+            card.appendChild(row);
 
             const metaEl = document.createElement('div');
             metaEl.className = 'saved-book-meta';
-            metaEl.textContent = `${pct}% đã đọc` + (chInfo ? ` • ${chInfo}` : '');
+            const extra = [];
+            extra.push(`${book.percent}%`);
+            if (book.chaptersCount) extra.push(`${book.chaptersCount} chương`);
+            if (book.size) extra.push(formatBytes(book.size));
+            metaEl.textContent = extra.join(' • ') + (book.chapterTitle ? ` • ${book.chapterTitle}` : '');
+            card.appendChild(metaEl);
 
             const progTrack = document.createElement('div');
             progTrack.className = 'saved-book-progress';
             const progFill = document.createElement('div');
             progFill.className = 'saved-book-progress-fill';
-            progFill.style.width = pct + '%';
+            progFill.style.width = book.percent + '%';
             progTrack.appendChild(progFill);
+            card.appendChild(progTrack);
 
             const actions = document.createElement('div');
             actions.className = 'saved-book-actions';
@@ -1279,45 +1959,68 @@
             const btnOpen = document.createElement('button');
             btnOpen.type = 'button';
             btnOpen.className = 'tts-btn primary';
-            btnOpen.textContent = pct > 2 ? '▶ Đọc tiếp' : '📖 Mở đọc';
-            btnOpen.addEventListener('click', () => openSavedBook(book));
-
-            const btnDel = document.createElement('button');
-            btnDel.type = 'button';
-            btnDel.className = 'tts-btn saved-book-del';
-            btnDel.title = 'Xóa khỏi kệ trên máy';
-            btnDel.textContent = '🗑';
-            btnDel.addEventListener('click', async () => {
-                await deleteBookFromShelf(book.id);
-                async function tryAutoOpenBookFromUrl() {
-        renderSavedBooksShelf();
-        try {
-            const params = new URLSearchParams(window.location.search || '');
-            const targetId = params.get('book');
-            if (!targetId) return;
-            const books = await loadBooksFromShelf();
-            const match = books.find((b) => b && b.id === targetId);
-            if (match) {
-                await openSavedBook(match);
-            }
-        } catch (e) {}
-    }
-
-    tryAutoOpenBookFromUrl();
+            btnOpen.textContent = book.hasLocal
+                ? (book.percent > 2 ? '▶ Đọc tiếp' : '📖 Mở đọc')
+                : '☁️ Tải & Đọc';
+            btnOpen.addEventListener('click', () => {
+                if (book.hasLocal && book.localRef) {
+                    openSavedBook(book.localRef);
+                } else if (book.cloudRef) {
+                    downloadAndOpenCloudBook(book.cloudRef);
+                }
             });
 
-            actions.appendChild(btnOpen);
-            actions.appendChild(btnDel);
+            const btnEdit = document.createElement('button');
+            btnEdit.type = 'button';
+            btnEdit.className = 'tts-btn saved-book-del';
+            btnEdit.title = 'Quản lý sách (đổi tên, thẻ, xóa)';
+            btnEdit.textContent = '✏️';
+            btnEdit.addEventListener('click', () => openBookEditDialog(book));
 
-            card.appendChild(top);
-            card.appendChild(metaEl);
-            card.appendChild(progTrack);
+            actions.appendChild(btnOpen);
+            actions.appendChild(btnEdit);
             card.appendChild(actions);
             grid.appendChild(card);
         });
+    }
 
-        savedBooksShelf.appendChild(header);
-        savedBooksShelf.appendChild(grid);
+    async function renderSavedBooksShelf() {
+        if (!savedBooksShelf) return;
+        const localBooks = await loadBooksFromShelf();
+        const progressMap = loadReaderProgressMap();
+        shelfBooksCache = buildMergedShelfItems(localBooks, progressMap);
+
+        const hasPin = Boolean((localStorage.getItem(STORAGE_SYNC_PIN) || '').trim());
+        if (!shelfBooksCache.length && !hasPin) {
+            savedBooksShelf.style.display = 'none';
+            return;
+        }
+
+        savedBooksShelf.style.display = 'block';
+        ensureShelfStructure();
+
+        const titleText = document.getElementById('shelfTitleText');
+        if (titleText) {
+            titleText.textContent = `📚 Tủ sách Ebook Cloud (${shelfBooksCache.length})`;
+        }
+
+        const quotaWrap = document.getElementById('shelfQuotaWrap');
+        const quotaLabel = document.getElementById('shelfQuotaLabel');
+        const quotaFill = document.getElementById('shelfQuotaFill');
+        if (quotaWrap && quotaLabel && quotaFill) {
+            if (hasPin) {
+                quotaWrap.style.display = 'block';
+                const pct = Math.min(100, (cloudTotalBytes / Math.max(1, cloudMaxBytes)) * 100);
+                quotaLabel.textContent = `Cloudflare R2: ${formatBytes(cloudTotalBytes)} / ${formatBytes(cloudMaxBytes)}`;
+                quotaFill.style.width = pct.toFixed(2) + '%';
+                quotaFill.classList.toggle('is-warn', pct >= 75 && pct < 92);
+                quotaFill.classList.toggle('is-danger', pct >= 92);
+            } else {
+                quotaWrap.style.display = 'none';
+            }
+        }
+
+        renderShelfGridOnly();
     }
 
     // =========================================
@@ -1423,6 +2126,15 @@
             updatedAt: now
         };
         saveReaderProgressMap(map, true);
+
+        const nextAutoStatus = pct >= 98 ? 'finished' : (pct >= 3 ? 'reading' : null);
+        if (nextAutoStatus) {
+            const cached = shelfBooksCache.find((b) => b.id === currentFileMeta.id);
+            if (cached && cached.status !== nextAutoStatus && !(cached.status === 'finished' && nextAutoStatus === 'reading')) {
+                cached.status = nextAutoStatus;
+                updateBookMetadata(currentFileMeta.id, { status: nextAutoStatus }, true);
+            }
+        }
     }
 
     function restoreSavedReadingPosition() {
@@ -1915,23 +2627,46 @@
     if (window.PlainSync && typeof window.PlainSync.init === 'function') {
         window.PlainSync.init(() => {
             renderReaderHighlightsDrawer();
-            async function tryAutoOpenBookFromUrl() {
-        renderSavedBooksShelf();
-        try {
-            const params = new URLSearchParams(window.location.search || '');
-            const targetId = params.get('book');
-            if (!targetId) return;
-            const books = await loadBooksFromShelf();
-            const match = books.find((b) => b && b.id === targetId);
-            if (match) {
-                await openSavedBook(match);
-            }
-        } catch (e) {}
-    }
-
-    tryAutoOpenBookFromUrl();
+            fetchCloudBooksCatalog(true).then(() => renderSavedBooksShelf());
         });
     }
+
+    document.getElementById('btnCloseBookEdit')?.addEventListener('click', () => {
+        bookEditDialog?.close();
+    });
+
+    document.getElementById('btnSaveBookEdit')?.addEventListener('click', async () => {
+        if (!editingBookId) return;
+        const title = (document.getElementById('editBookTitle')?.value || '').trim();
+        const author = (document.getElementById('editBookAuthor')?.value || '').trim();
+        const status = document.getElementById('editBookStatus')?.value || 'unread';
+        const rawTags = document.getElementById('editBookTags')?.value || '';
+        const tags = rawTags.split(',').map((t) => t.trim()).filter(Boolean).slice(0, 10);
+        if (!title) {
+            alert('Tên sách không được để trống.');
+            return;
+        }
+        await updateBookMetadata(editingBookId, { title, author, status, tags }, false);
+        bookEditDialog?.close();
+    });
+
+    document.getElementById('btnDownloadOriginalBook')?.addEventListener('click', () => {
+        const book = shelfBooksCache.find((b) => b.id === editingBookId);
+        if (book) downloadOriginalFromCloud(book);
+    });
+
+    document.getElementById('btnDeleteLocalBook')?.addEventListener('click', async () => {
+        if (!editingBookId) return;
+        await deleteBookEverywhere(editingBookId, 'local');
+        bookEditDialog?.close();
+    });
+
+    document.getElementById('btnDeleteCloudBook')?.addEventListener('click', async () => {
+        if (!editingBookId) return;
+        if (!window.confirm('Xóa hẳn cuốn sách này khỏi Cloudflare R2 và máy hiện tại?')) return;
+        await deleteBookEverywhere(editingBookId, 'cloud');
+        bookEditDialog?.close();
+    });
 
     window.addEventListener('scroll', () => {
         if (window.scrollY > 600) {
@@ -1967,15 +2702,19 @@
     });
 
     async function tryAutoOpenBookFromUrl() {
-        renderSavedBooksShelf();
+        await Promise.all([renderSavedBooksShelf(), fetchCloudBooksCatalog(true)]);
         try {
             const params = new URLSearchParams(window.location.search || '');
             const targetId = params.get('book');
             if (!targetId) return;
-            const books = await loadBooksFromShelf();
-            const match = books.find((b) => b && b.id === targetId);
-            if (match) {
-                await openSavedBook(match);
+            const localMatch = await getBookFromShelfById(targetId);
+            if (localMatch) {
+                await openSavedBook(localMatch);
+                return;
+            }
+            const cloudMatch = cloudBooksCatalog.find((b) => b && b.id === targetId);
+            if (cloudMatch) {
+                await downloadAndOpenCloudBook(cloudMatch);
             }
         } catch (e) {}
     }
