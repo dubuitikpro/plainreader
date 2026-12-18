@@ -1,0 +1,610 @@
+/* ==========================================================================
+   PlainReader Site-Wide Ambient & 10-Genre Piano Studio (v32.0)
+   Works globally on both index.html (Library/Audiobooks) and reader.html
+   ========================================================================== */
+
+/* Global Header Launch Pill */
+.nav-ambient-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(162, 155, 254, 0.35);
+    background: rgba(108, 92, 231, 0.14);
+    color: var(--text-primary, #e2e8f0);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: all 0.18s ease;
+    font-family: inherit;
+}
+
+.nav-ambient-btn:hover {
+    border-color: #00cec9;
+    background: rgba(0, 206, 201, 0.18);
+    color: #00cec9;
+}
+
+.nav-ambient-btn.is-playing {
+    border-color: rgba(0, 206, 201, 0.6);
+    background: linear-gradient(135deg, rgba(108, 92, 231, 0.28), rgba(0, 206, 201, 0.22));
+    color: #00cec9;
+    box-shadow: 0 0 14px rgba(0, 206, 201, 0.2);
+}
+
+[data-theme="light"] .nav-ambient-btn {
+    background: rgba(91, 76, 219, 0.08);
+    border-color: rgba(91, 76, 219, 0.25);
+    color: #2d3436;
+}
+
+[data-theme="light"] .nav-ambient-btn.is-playing {
+    background: rgba(0, 184, 148, 0.14);
+    border-color: #00b894;
+    color: #00896b;
+}
+
+.amb-nav-wave {
+    display: none;
+    align-items: flex-end;
+    gap: 2px;
+    height: 11px;
+}
+
+.nav-ambient-btn.is-playing .amb-nav-wave {
+    display: inline-flex;
+}
+
+.nav-ambient-btn.is-playing .amb-nav-ico {
+    display: none;
+}
+
+.amb-nav-wave span {
+    width: 2px;
+    height: 100%;
+    background: currentColor;
+    border-radius: 2px;
+    animation: ambNavWave 0.9s infinite ease-in-out alternate;
+}
+
+.amb-nav-wave span:nth-child(2) {
+    animation-delay: 0.2s;
+    height: 55%;
+}
+
+.amb-nav-wave span:nth-child(3) {
+    animation-delay: 0.4s;
+    height: 80%;
+}
+
+@keyframes ambNavWave {
+    0% { transform: scaleY(0.35); }
+    100% { transform: scaleY(1); }
+}
+
+.amb-nav-badge {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(0, 206, 201, 0.22);
+    color: currentColor;
+    font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 768px) {
+    .nav-ambient-btn {
+        padding: 6px 9px;
+        gap: 4px;
+    }
+
+    .nav-ambient-btn .amb-nav-text {
+        display: none;
+    }
+}
+
+/* Global Ambient Studio Modal */
+.amb-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9500;
+    background: rgba(4, 6, 14, 0.78);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: max(14px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom)) 12px;
+    overflow-y: auto;
+    box-sizing: border-box;
+}
+
+.amb-modal-overlay.open {
+    display: flex;
+}
+
+.amb-modal-card {
+    position: relative;
+    width: 100%;
+    max-width: 620px;
+    max-height: calc(100dvh - 30px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overflow-x: hidden;
+    background: linear-gradient(155deg, rgba(22, 24, 38, 0.98), rgba(13, 15, 25, 0.99));
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 22px;
+    padding: 20px 18px;
+    color: var(--text-primary, #f1f5f9);
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.72), 0 0 40px rgba(108, 92, 231, 0.22);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-sizing: border-box;
+    font-family: inherit;
+}
+
+[data-theme="light"] .amb-modal-card {
+    background: #ffffff;
+    color: #1e293b;
+    border-color: rgba(0, 0, 0, 0.12);
+    box-shadow: 0 20px 50px rgba(15, 23, 42, 0.2);
+}
+
+[data-theme="oled"] .amb-modal-card {
+    background: #060609;
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+.amb-modal-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding-right: 36px;
+}
+
+.amb-modal-title {
+    margin: 0;
+    font-size: 1.08rem;
+    font-weight: 800;
+    color: var(--text-primary, #f8fafc);
+}
+
+.amb-modal-subtitle {
+    margin: 3px 0 0 0;
+    font-size: 0.76rem;
+    color: var(--text-secondary, #94a3b8);
+}
+
+.amb-modal-close {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: inherit;
+    font-size: 1.2rem;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.amb-modal-close:hover {
+    background: rgba(255, 71, 87, 0.2);
+    border-color: rgba(255, 71, 87, 0.5);
+    color: #ff6b81;
+}
+
+.amb-section-card {
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 16px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-sizing: border-box;
+    min-width: 0;
+}
+
+[data-theme="light"] .amb-section-card {
+    background: #f8fafc;
+    border-color: rgba(15, 23, 42, 0.09);
+}
+
+.amb-row-between {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.amb-count-pill {
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: rgba(0, 206, 201, 0.15);
+    color: #00cec9;
+    border: 1px solid rgba(0, 206, 201, 0.35);
+}
+
+.amb-action-pill {
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.06);
+    color: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    font-family: inherit;
+}
+
+.amb-action-pill:hover {
+    border-color: #00cec9;
+    color: #00cec9;
+}
+
+[data-theme="light"] .amb-action-pill {
+    background: #ffffff;
+    border-color: rgba(0, 0, 0, 0.14);
+}
+
+/* Piano 10-Genre Library */
+.piano-library-box {
+    padding: 12px;
+    border-radius: 16px;
+    border: 1px solid rgba(162, 155, 254, 0.3);
+    background: rgba(108, 92, 231, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    max-width: 100%;
+    box-sizing: border-box;
+    min-width: 0;
+}
+
+[data-theme="light"] .piano-library-box {
+    background: rgba(91, 76, 219, 0.05);
+    border-color: rgba(91, 76, 219, 0.22);
+}
+
+.piano-library-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.piano-library-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.piano-current-pill {
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(162, 155, 254, 0.35);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-secondary, #cbd5e1);
+    max-width: 210px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.piano-current-pill.playing {
+    border-color: #00cec9;
+    background: rgba(0, 206, 201, 0.16);
+    color: #00cec9;
+}
+
+.piano-library-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.piano-mini-btn {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(162, 155, 254, 0.35);
+    background: rgba(108, 92, 231, 0.14);
+    color: inherit;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    font-family: inherit;
+}
+
+.piano-mini-btn:hover,
+.piano-mini-btn.active {
+    border-color: #00cec9;
+    background: rgba(0, 206, 201, 0.22);
+    color: #00cec9;
+}
+
+.piano-tracks-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+}
+
+.piano-track-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.04);
+    color: inherit;
+    cursor: pointer;
+    min-width: 0;
+    width: 100%;
+    text-align: left;
+    transition: all 0.15s ease;
+    box-sizing: border-box;
+    font-family: inherit;
+}
+
+.piano-track-btn:hover {
+    border-color: rgba(162, 155, 254, 0.6);
+    background: rgba(108, 92, 231, 0.14);
+}
+
+.piano-track-btn.active {
+    border-color: #00cec9;
+    background: rgba(0, 206, 201, 0.15);
+    box-shadow: 0 0 0 1px rgba(0, 206, 201, 0.25);
+}
+
+[data-theme="light"] .piano-track-btn {
+    background: #ffffff;
+    border-color: rgba(0, 0, 0, 0.1);
+}
+
+[data-theme="light"] .piano-track-btn.active {
+    background: rgba(0, 184, 148, 0.12);
+    border-color: #00b894;
+}
+
+.piano-track-name {
+    font-size: 0.79rem;
+    font-weight: 700;
+    color: var(--text-primary, #f8fafc);
+    width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.piano-track-genre {
+    font-size: 0.68rem;
+    color: var(--text-secondary, #94a3b8);
+    width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+@media (max-width: 360px) {
+    .piano-tracks-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Presets & 12-Layer Mixer */
+.amb-presets-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.amb-preset-btn {
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(108, 92, 231, 0.35);
+    background: rgba(108, 92, 231, 0.12);
+    color: inherit;
+    font-size: 0.73rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    font-family: inherit;
+}
+
+.amb-preset-btn:hover,
+.amb-preset-btn.active {
+    background: rgba(0, 206, 201, 0.22);
+    border-color: #00cec9;
+    color: #00cec9;
+}
+
+.amb-layers-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+    width: 100%;
+}
+
+.amb-layer-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 11px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.035);
+    min-width: 0;
+    box-sizing: border-box;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+[data-theme="light"] .amb-layer-card {
+    background: #ffffff;
+    border-color: rgba(0, 0, 0, 0.1);
+}
+
+.amb-layer-card.active {
+    border-color: #00cec9;
+    background: rgba(0, 206, 201, 0.12);
+}
+
+.amb-chip-btn {
+    padding: 2px 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    text-align: left;
+    cursor: pointer;
+    font-family: inherit;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.amb-layer-card.active .amb-chip-btn {
+    color: #00cec9;
+}
+
+.amb-layer-slider {
+    width: 100%;
+    height: 4px;
+    accent-color: #00cec9;
+    display: none;
+    cursor: pointer;
+}
+
+.amb-layer-card.active .amb-layer-slider {
+    display: block;
+}
+
+.amb-master-vol-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.amb-master-vol-row input[type="range"] {
+    flex: 1 1 160px;
+    accent-color: #6c5ce7;
+}
+
+/* Global Sleep / Pomodoro Timer */
+.amb-timer-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.amb-timer-btn {
+    padding: 5px 10px;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.05);
+    color: inherit;
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.amb-timer-btn.active {
+    border-color: #00cec9;
+    background: rgba(0, 206, 201, 0.2);
+    color: #00cec9;
+}
+
+[data-theme="light"] .amb-timer-btn {
+    background: #ffffff;
+    border-color: rgba(0, 0, 0, 0.12);
+}
+
+.amb-timer-countdown {
+    font-size: 0.78rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #00cec9;
+}
+
+.amb-footer-links {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+/* Mobile Containment for Modal */
+@media (max-width: 959px) {
+    .amb-modal-overlay {
+        align-items: flex-start;
+        padding: max(12px, env(safe-area-inset-top)) 8px max(16px, env(safe-area-inset-bottom)) 8px;
+    }
+
+    .amb-modal-card {
+        max-width: calc(100vw - 16px);
+        max-height: calc(100dvh - 28px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+        padding: 16px 12px;
+        border-radius: 18px;
+    }
+}
+
+/* Fallback toast for reader.html */
+.amb-toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(24px + env(safe-area-inset-bottom));
+    transform: translateX(-50%) translateY(16px);
+    background: rgba(15, 18, 30, 0.94);
+    color: #f8fafc;
+    border: 1px solid rgba(0, 206, 201, 0.45);
+    padding: 9px 16px;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    z-index: 9999;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    max-width: calc(100vw - 24px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.amb-toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}

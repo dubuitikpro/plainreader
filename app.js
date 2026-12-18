@@ -2405,6 +2405,10 @@
         if (btnTtsStop) btnTtsStop.style.display = 'none';
     }
 
+    window.addEventListener('plainreader:global-timer-ended', () => {
+        if (ttsActive) stopTtsPlayback();
+    });
+
     function advanceTtsParagraph() {
         if (!ttsActive) return;
         ttsIndex++;
